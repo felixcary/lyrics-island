@@ -2,6 +2,11 @@
 
 Changes to the Lyrics Island desktop app. Each release on GitHub uses its section below as the release notes; releases up to 0.2.1 are described on the [releases page](https://github.com/yoelngl/lyrics-island/releases).
 
+## [Unreleased]
+
+- Pointing at the pill shows previous, play/pause and next bubbles below it (above it when the pill sits low on the screen), flush with its left edge, centred or flush with its right edge to match the pill's side. They wear the pill's glass and hide while the card is open.
+- Between lyrics, and for songs without lyrics, the pill shows the song title with the artist in a smaller gray row under it, also on a one-row pill.
+
 ## [0.3.0] - 2026-12-14
 
 ### Lyrics pill

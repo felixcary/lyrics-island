@@ -66,6 +66,8 @@ pub struct Ui {
     system_light: bool,
     mods: ModifiersState,
     scrub_frac: Option<f32>,
+    /// The pointer is over the island window's input area (the pill and its hover bubbles).
+    hovering: bool,
     /// The island lost focus; it collapses unless the shell (screenshot UI, overview) took it.
     focus_lost_at: Option<Instant>,
     /// Edge drag resizing the compact pill: physical cursor y and `island_rows` when it started.
@@ -123,6 +125,7 @@ impl Ui {
             system_light,
             mods: ModifiersState::empty(),
             scrub_frac: None,
+            hovering: false,
             focus_lost_at: None,
             resize: None,
             cursors,
@@ -343,10 +346,14 @@ impl Ui {
             WindowEvent::CursorEntered { .. } => {
                 self.end_drag(event_loop, kind, false, now, &mut out);
                 self.isl.left_at = None;
+                self.hovering = true;
+                self.sync_bubbles(now);
             }
             WindowEvent::CursorLeft { .. } => {
                 self.end_drag(event_loop, kind, false, now, &mut out);
                 self.isl.left_at = Some(now);
+                self.hovering = false;
+                self.sync_bubbles(now);
                 if self.resize.is_none() {
                     self.cursors.set(&self.isl_s.window, Pointer::Default);
                 }
@@ -384,6 +391,13 @@ impl Ui {
                 self.end_drag(event_loop, kind, true, now, &mut out);
                 match state {
                     ElementState::Pressed => {
+                        // A bubble acts on release; pressing it never drags the pill.
+                        if let Some(cmd) = self.bubble_under() {
+                            self.isl_s.press = None;
+                            self.isl.pressed = Some(Hit::Button(cmd));
+                            self.isl_s.redraw();
+                            return out;
+                        }
                         if !self.point_in_island_shape(now) {
                             return out;
                         }
@@ -421,6 +435,15 @@ impl Ui {
                                 out.push(self.seek(ms.min(len)));
                             }
                             self.isl_s.redraw();
+                            return out;
+                        }
+                        if let (false, Some(Hit::Button(cmd))) = (self.isl.expanded, self.isl.pressed) {
+                            self.isl.pressed = None;
+                            if self.bubble_under() == Some(cmd) {
+                                out.push(UiAction::Player(cmd));
+                            }
+                            self.isl_s.redraw();
+                            self.sync_cursor(now);
                             return out;
                         }
                         if self.isl_s.press.take().is_some() {
@@ -655,11 +678,16 @@ impl Ui {
         self.line_key = Some((idx, active));
 
         let fb = self.fallback.as_str();
-        if self.isl.title_text != fb {
-            self.isl.title_text = fb.to_owned();
+        // The title alone in the current row, the artist below it in the small gray next row.
+        let two_row_title = !self.isl.artist.text().is_empty();
+        let (title, artist) = if two_row_title { (self.isl.title.text(), self.isl.artist.text()) } else { (fb, "") };
+        if self.isl.title_text != title || self.isl.artist_text != artist {
+            self.isl.title_text = title.to_owned();
+            self.isl.artist_text = artist.to_owned();
         }
         let line = idx.map(|i| lines[i].text.as_str());
-        let compact = if active { line.unwrap_or(fb) } else { fb };
+        let titled = !active || line.is_none();
+        let compact = if titled { title } else { line.unwrap_or(title) };
         let cur = if active { compact } else { line.filter(|s| !s.is_empty()).unwrap_or(fb) };
         let prev = match idx {
             Some(i) if i > 0 => lines[i - 1].text.as_str(),
@@ -674,7 +702,8 @@ impl Ui {
         let animate = self.isl_s.shown && self.isl_s.want;
         let compact_anim = animate && !self.isl.expanded;
         // Not `||`: every row must be set.
-        let applied = self.isl.line.set(compact, compact_anim, now) | self.isl.line_next.set(next, compact_anim, now);
+        let compact_next = if titled { artist } else { next };
+        let applied = self.isl.line.set(compact, compact_anim, now) | self.isl.line_next.set(compact_next, compact_anim, now);
         self.isl.cur.set(cur, animate && self.isl.expanded, now);
         self.isl.prev.set(prev);
         self.isl.next.set(next);
@@ -688,7 +717,8 @@ impl Ui {
         self.lyrics.as_ref().is_some_and(|l| !l.lines.is_empty())
     }
 
-    /// Rows the compact pill shows: the configured count while the track has lyrics, else just one.
+    /// Rows the compact pill shows for lyrics: the configured count while the track has them, else just one.
+    /// The title with its artist adds a second row on its own (`Island::rows_shown`).
     fn compact_rows(&self) -> u8 {
         if self.has_lyrics() {
             self.cfg.island_rows.clamp(1, MAX_ROWS)
@@ -736,7 +766,7 @@ impl Ui {
             Pointer::Resize
         } else if self.isl_s.dragging {
             Pointer::Grabbing
-        } else if self.isl.expanded && self.hit_under().is_some() {
+        } else if (self.isl.expanded && self.hit_under().is_some()) || self.bubble_under().is_some() {
             Pointer::Click
         } else if self.isl.expanded || self.cfg.island_locked || !self.point_in_island_shape(now) {
             Pointer::Default
@@ -784,9 +814,8 @@ impl Ui {
         } else {
             self.isl.expand(now);
         }
-        self.sync_island_input_rect(now);
+        self.sync_bubbles(now);
         self.isl_s.window.focus_window();
-        self.isl_s.redraw();
     }
 
     fn collapse(&mut self, now: Instant) {
@@ -794,8 +823,23 @@ impl Ui {
             self.scrub_frac = None;
             self.isl.collapse(now);
             self.fit_pill(now, true);
-            self.isl_s.redraw();
+            self.sync_bubbles(now);
         }
+    }
+
+    /// Previous / play-pause / next bubbles beside the compact pill while the pointer is over it.
+    fn sync_bubbles(&mut self, now: Instant) {
+        let on = self.hovering && !self.isl.expanded && !self.cfg.click_through && self.player.is_some();
+        self.isl.show_bubbles(on, now);
+        self.sync_island_input_rect(now);
+        self.isl_s.redraw();
+    }
+
+    fn bubble_under(&self) -> Option<Command> {
+        let s = self.isl_s.window.scale_factor() as f32;
+        let sz = self.isl_s.window.inner_size();
+        let c = self.isl_s.cursor;
+        self.isl.bubble_at((sz.width, sz.height), s, self.canvas_cx, self.expand_up, (c.x as f32, c.y as f32))
     }
 
     fn prev_line_target_ms(&self) -> Option<u64> {

@@ -105,6 +105,12 @@ pub fn pill_height_rows(font_pt: f32, rows: u8) -> f32 {
 /// Overall opacity of the glass fill: slightly see-through, still opaque enough that text keeps WCAG AA
 /// over any desktop (see the contrast test).
 const GLASS_A: f32 = 0.92;
+/// Bubbles shown on hover in a row centered under the compact pill (over it when the pill grows upward).
+const BUBBLES: [Command; 3] = [Command::Previous, Command::PlayPause, Command::Next];
+const BUBBLE_R: f32 = 16.0;
+/// Space between neighboring bubbles, and between the row and the pill.
+const BUBBLE_GAP: f32 = 8.0;
+const BUBBLE_OFFSET: f32 = 6.0;
 
 /// Caps a cover color's luma (dark theme) or darkness (light theme) while keeping its hue, so text over
 /// the frosted art keeps WCAG AA on every possible cover.
@@ -383,6 +389,10 @@ pub struct Island {
     pub pill_w: f32,
     /// Track title the compact pill shows when no lyric line is active; always drawn centered.
     pub title_text: String,
+    /// The artist row under `title_text` in a two-row pill; empty when the title shows on one row.
+    pub artist_text: String,
+    /// Fade of the hover bubbles (previous, play/pause, next) beside the compact pill.
+    bubbles_a: Anim,
     /// Logical height of the compact pill for its current font size and rows.
     pub pill_h: f32,
     /// Last laid-out logical `(x0, x1)` bounds of the progress bar track.
@@ -423,6 +433,8 @@ impl Island {
             line_next: Swap::new(),
             pill_w: PILL_MIN_W,
             title_text: String::new(),
+            artist_text: String::new(),
+            bubbles_a: Anim::new(0.0, now),
             pill_h: PILL_H,
             track_x: DEFAULT_TRACK_X,
             mask: None,
@@ -431,7 +443,11 @@ impl Island {
 
     /// True while shape, cross-fade, or text-swap transitions are actively running (120 Hz path).
     pub fn transitioning(&self, now: Instant) -> bool {
-        !(self.w.done(now) && self.h.done(now) && self.compact_a.done(now) && self.expanded_a.done(now))
+        !(self.w.done(now)
+            && self.h.done(now)
+            && self.compact_a.done(now)
+            && self.expanded_a.done(now)
+            && self.bubbles_a.done(now))
             || self.line.animating()
             || self.line_next.animating()
             || self.cur.animating()
@@ -475,12 +491,13 @@ impl Island {
         let mut widest = self.line.label.width();
         // Context rows never widen the pill past half the max or the current line, whichever is wider.
         let side_w = half_w.max(widest).min(text_w);
-        if self.rows >= 2 {
+        let rows = self.rows_shown();
+        if rows >= 2 {
             self.line_next.label.layout(t, side, scale, side_w, 1);
             widest = widest.max(self.line_next.label.width());
         }
         self.pill_w = (widest / scale + chrome).clamp(PILL_MIN_W, max_w).round();
-        self.pill_h = pill_height_rows(font_pt, self.rows) + (self.line.label.lines() - 1) as f32 * line_h;
+        self.pill_h = pill_height_rows(font_pt, rows) + (self.line.label.lines() - 1) as f32 * line_h;
         if self.expanded {
             return;
         }
@@ -540,10 +557,76 @@ impl Island {
         self.expanded_a.set(1.0, 180, 55, ease_out_quad, now);
     }
 
-    /// Whether the compact pill draws its next row. The track title (no lyric active), or a line with nothing
-    /// after it (end of song), shows alone in the vertical middle of the pill instead of over an empty row.
+    /// Whether the compact pill draws its next row (the next lyric, or the artist under the title). A line with
+    /// nothing after it (end of song, or a title without artist) shows alone in the vertical middle of the pill.
     fn shows_next_row(&self) -> bool {
-        self.rows >= 2 && self.line.label.text() != self.title_text && !self.line_next.label.text().trim().is_empty()
+        self.rows_shown() >= 2 && !self.line_next.label.text().trim().is_empty()
+    }
+
+    /// The configured rows, or two while the title shows with its artist under it (also on a one-row pill).
+    fn rows_shown(&self) -> u8 {
+        if !self.artist_text.is_empty() && self.line.label.text() == self.title_text {
+            self.rows.max(2)
+        } else {
+            self.rows
+        }
+    }
+
+    /// Fades the hover bubbles in or out.
+    pub fn show_bubbles(&mut self, on: bool, now: Instant) {
+        let to = if on { 1.0 } else { 0.0 };
+        if self.bubbles_a.to != to {
+            self.bubbles_a.set(to, if on { 140 } else { 110 }, 0, ease_out_quad, now);
+        }
+    }
+
+    /// Bubble centers in physical px, left to right: a row `BUBBLE_OFFSET` below the compact pill (above it when the
+    /// pill sits low on the screen and grows upward), on the pill's side like its text: flush with its left edge,
+    /// centered, or flush with its right edge. That is the pill's fixed point, so the row stays put as the pill resizes.
+    fn bubble_centers(&self, win_size: (u32, u32), scale: f32, anchor_x: f32, expand_up: bool) -> [(f32, f32); 3] {
+        let (cx, cy, cw, ch) = self.compact_rect(win_size, scale, anchor_x, expand_up);
+        let r = BUBBLE_R * scale;
+        let y = if expand_up { cy - BUBBLE_OFFSET * scale - r } else { cy + ch + BUBBLE_OFFSET * scale + r };
+        let step = (2.0 * BUBBLE_R + BUBBLE_GAP) * scale;
+        let row_w = 2.0 * step + 2.0 * r;
+        let first = cx + (cw - row_w) * self.align + r;
+        [0.0, 1.0, 2.0].map(|k| (first + k * step, y))
+    }
+
+    /// The bubble command under physical `p`; None unless the bubbles are showing on the compact pill.
+    pub fn bubble_at(&self, win_size: (u32, u32), scale: f32, anchor_x: f32, expand_up: bool, p: (f32, f32)) -> Option<Command> {
+        if self.expanded || self.bubbles_a.to < 1.0 {
+            return None;
+        }
+        let r = (BUBBLE_R + BUBBLE_GAP / 2.0) * scale;
+        let centers = self.bubble_centers(win_size, scale, anchor_x, expand_up);
+        centers.into_iter().zip(BUBBLES).find(|((x, y), _)| (p.0 - x).powi(2) + (p.1 - y).powi(2) <= r * r).map(|(_, cmd)| cmd)
+    }
+
+    /// The bubbles wear the pill's glass: the same cover blur and tint, laid out over the pill's rect `glass`.
+    fn render_bubbles(&self, pm: &mut Pixmap, c: &Ctx, a: f32, pal: Palette, glass: (f32, f32, f32, f32)) {
+        let s = c.scale;
+        let r = BUBBLE_R * s;
+        let centers = self.bubble_centers((pm.width(), pm.height()), s, c.anchor_x, c.expand_up);
+        for ((cx, cy), cmd) in centers.into_iter().zip(BUBBLES) {
+            if let Some(disc) = PathBuilder::from_circle(cx, cy, r) {
+                fill_glass(pm, &disc, glass, (cy - r, cy - r + 0.9 * r), c, pal, a);
+            }
+            let lift = self.lift(Hit::Button(cmd));
+            if lift > 0.0 {
+                fill(pm, PathBuilder::from_circle(cx, cy, r), Rgba(1.0, 1.0, 1.0, lift * a));
+            }
+            stroke(pm, PathBuilder::from_circle(cx, cy, r + 0.5 * s), 1.0 * s, pal.hairline.alpha(a));
+            let rim_c = (pal.rim_top.alpha(a), pal.rim_bot.alpha(a));
+            rim(pm, PathBuilder::from_circle(cx, cy, r - 0.5 * s), (cy - r, cy + r), rim_c, 1.0 * s);
+            let icon = match cmd {
+                Command::Previous => skip_icon(cx, cy, s * 0.85, -1.0),
+                Command::Next => skip_icon(cx, cy, s * 0.85, 1.0),
+                Command::PlayPause if c.playing => pause_icon(cx, cy, s * 0.85),
+                _ => play_icon(cx, cy, s * 0.85),
+            };
+            fill(pm, icon, pal.primary.alpha(a));
+        }
     }
 
     /// Left edge of a `w`-wide shape: its `align` point sits on `anchor_x`, clamped to the canvas.
@@ -630,10 +713,18 @@ impl Island {
         now: Instant,
     ) -> (i32, i32, u32, u32) {
         let (ox, oy, w, h) = self.shape_rect(win_size, scale, anchor_x, expand_up, now);
-        let x0 = (ox.floor() as i32 - 2).clamp(0, win_size.0 as i32);
-        let y0 = (oy.floor() as i32 - 2).clamp(0, win_size.1 as i32);
-        let x1 = ((ox + w).ceil() as i32 + 2).clamp(x0, win_size.0 as i32);
-        let y1 = ((oy + h).ceil() as i32 + 2).clamp(y0, win_size.1 as i32);
+        let (mut l, mut t, mut r, mut b) = (ox, oy, ox + w, oy + h);
+        // Showing bubbles join the box (with the gap to the pill), so they take input and get redrawn.
+        if !self.expanded && (self.bubbles_a.to > 0.0 || self.bubbles_a.value(now) > 0.0) {
+            let c = self.bubble_centers(win_size, scale, anchor_x, expand_up);
+            let br = (BUBBLE_R + 1.0) * scale;
+            (l, r) = (l.min(c[0].0 - br), r.max(c[2].0 + br));
+            (t, b) = (t.min(c[0].1 - br), b.max(c[0].1 + br));
+        }
+        let x0 = (l.floor() as i32 - 2).clamp(0, win_size.0 as i32);
+        let y0 = (t.floor() as i32 - 2).clamp(0, win_size.1 as i32);
+        let x1 = (r.ceil() as i32 + 2).clamp(x0, win_size.0 as i32);
+        let y1 = (b.ceil() as i32 + 2).clamp(y0, win_size.1 as i32);
         (x0, y0, (x1 - x0) as u32, (y1 - y0) as u32)
     }
 
@@ -715,34 +806,7 @@ impl Island {
         let radius = (h / 2.0).min(30.0 * s);
         let Some(shape) = rrect(ox, oy, w, h, radius) else { return };
         let pal = Palette::for_theme(c.light, c.art_frost.is_some());
-
-        let mut paint = Paint::default();
-        match c.art_frost {
-            Some(img) => {
-                // Bilinear upscale of the tiny art reads as a heavy blur; it drifts slowly sideways so the glass feels alive.
-                let k = (c.clock * std::f32::consts::TAU / 16.0).sin();
-                let side = w.max(h) * 1.3;
-                let sc = side / img.width().max(1) as f32;
-                let (tx, ty) = (ox + (w - side) / 2.0 + k * 0.12 * w, oy + (h - side) / 2.0);
-                paint.shader = Pattern::new(
-                    img.as_ref(),
-                    SpreadMode::Pad,
-                    FilterQuality::Bilinear,
-                    GLASS_A,
-                    Transform::from_scale(sc, sc).post_translate(tx, ty),
-                );
-                pm.fill_path(&shape, &paint, FillRule::Winding, Transform::identity(), None);
-                // SourceAtop keeps the glass alpha while tinting.
-                paint.shader = Shader::SolidColor(color(pal.tint));
-                paint.blend_mode = BlendMode::SourceAtop;
-            }
-            None => paint.shader = vgrad((oy, oy + h), (pal.base.0.alpha(GLASS_A), pal.base.1.alpha(GLASS_A))),
-        }
-        pm.fill_path(&shape, &paint, FillRule::Winding, Transform::identity(), None);
-        paint.blend_mode = BlendMode::SourceOver;
-        let white = Rgba(1.0, 1.0, 1.0, pal.spec);
-        paint.shader = vgrad((oy, oy + 0.45 * h), (white, white.alpha(0.0)));
-        pm.fill_path(&shape, &paint, FillRule::Winding, Transform::identity(), None);
+        fill_glass(pm, &shape, (ox, oy, w, h), (oy, oy + 0.45 * h), c, pal, 1.0);
 
         let ca = self.compact_a.value(now);
         if ca > 0.01 {
@@ -798,6 +862,12 @@ impl Island {
         let edge = |inset: f32| rrect(ox + inset, oy + inset, w - 2.0 * inset, h - 2.0 * inset, (radius - inset).max(0.0));
         stroke(pm, edge(0.5 * s), 1.0 * s, pal.hairline);
         rim(pm, edge(1.5 * s), (oy, oy + h), (pal.rim_top, pal.rim_bot), 1.0 * s);
+
+        // After the shape mask, which clears everything outside the pill.
+        let ba = self.bubbles_a.value(now) * ca;
+        if !self.expanded && ba > 0.01 {
+            self.render_bubbles(pm, c, ba, pal, (ox, oy, w, h));
+        }
     }
 
     fn render_compact(
@@ -834,8 +904,11 @@ impl Island {
         let y = cur_y + dy * s;
         let clip = (x, coy, right, coy + ch);
         // Lyric rows follow the pill's screen side (left, centered or right between the art and the bars);
-        // the track title shown between lyrics is always centered.
-        let align_of = |l: &Label| if l.text() == self.title_text { 0.5 } else { self.align };
+        // the track title (and the artist under it) shown between lyrics is always centered.
+        let titled = |l: &Label| {
+            l.text() == self.title_text || (!self.artist_text.is_empty() && l.text() == self.artist_text)
+        };
+        let align_of = |l: &Label| if titled(l) { 0.5 } else { self.align };
         let cx = |l: &Label| x + (right - x - l.width()).max(0.0) * align_of(l);
         if show_next {
             let (row, ry) = (&self.line_next, cur_y + cur_h * s);
@@ -1106,6 +1179,39 @@ fn rim(pm: &mut Pixmap, path: Option<tiny_skia::Path>, y: (f32, f32), c: (Rgba, 
     pm.stroke_path(&path, &paint, &Stroke { width, ..Stroke::default() }, Transform::identity(), None);
 }
 
+/// Frosted glass in `path`: the blurred cover laid out over `art` (x, y, w, h) and tinted, or the theme gradient
+/// without a cover, then the white sheen fading out over `sheen` (y0, y1). `a` fades all of it.
+fn fill_glass(pm: &mut Pixmap, path: &tiny_skia::Path, art: (f32, f32, f32, f32), sheen: (f32, f32), c: &Ctx, pal: Palette, a: f32) {
+    let (ox, oy, w, h) = art;
+    let mut paint = Paint::default();
+    match c.art_frost {
+        Some(img) => {
+            // Bilinear upscale of the tiny art reads as a heavy blur; it drifts slowly sideways so the glass feels alive.
+            let k = (c.clock * std::f32::consts::TAU / 16.0).sin();
+            let side = w.max(h) * 1.3;
+            let sc = side / img.width().max(1) as f32;
+            let (tx, ty) = (ox + (w - side) / 2.0 + k * 0.12 * w, oy + (h - side) / 2.0);
+            paint.shader = Pattern::new(
+                img.as_ref(),
+                SpreadMode::Pad,
+                FilterQuality::Bilinear,
+                GLASS_A * a,
+                Transform::from_scale(sc, sc).post_translate(tx, ty),
+            );
+            pm.fill_path(path, &paint, FillRule::Winding, Transform::identity(), None);
+            // SourceAtop keeps the glass alpha while tinting.
+            paint.shader = Shader::SolidColor(color(pal.tint.alpha(a)));
+            paint.blend_mode = BlendMode::SourceAtop;
+        }
+        None => paint.shader = vgrad((oy, oy + h), (pal.base.0.alpha(GLASS_A * a), pal.base.1.alpha(GLASS_A * a))),
+    }
+    pm.fill_path(path, &paint, FillRule::Winding, Transform::identity(), None);
+    paint.blend_mode = BlendMode::SourceOver;
+    let white = Rgba(1.0, 1.0, 1.0, pal.spec * a);
+    paint.shader = vgrad(sheen, (white, white.alpha(0.0)));
+    pm.fill_path(path, &paint, FillRule::Winding, Transform::identity(), None);
+}
+
 /// Circular glass button: translucent white disc with a half-strength rim; `lift` adds press alpha.
 fn glass_button(pm: &mut Pixmap, center: (f32, f32), r: f32, s: f32, pal: Palette, lift: f32, a: f32) {
     let (cx, cy) = center;
@@ -1272,21 +1378,67 @@ mod tests {
     }
 
     #[test]
-    fn two_row_pill_drops_the_next_row_for_the_title_and_the_last_line() {
+    fn hover_bubbles_sit_beside_the_pill_on_the_side_away_from_the_screen_edge() {
+        let now = Instant::now();
+        let mut isl = Island::new(now);
+        let (win, anchor) = ((600, 400), 300.0);
+        let mid_of = |isl: &Island, up| {
+            let (x, y, w, h) = isl.compact_rect(win, 1.0, anchor, up);
+            (x + w / 2.0, y, y + h)
+        };
+        let (mx, top, bottom) = mid_of(&isl, false);
+        let below = (mx, bottom + BUBBLE_OFFSET + BUBBLE_R);
+        assert_eq!(isl.bubble_at(win, 1.0, anchor, false, below), None, "hidden until hovered");
+        isl.show_bubbles(true, now);
+        assert_eq!(isl.bubble_at(win, 1.0, anchor, false, below), Some(Command::PlayPause));
+        let step = 2.0 * BUBBLE_R + BUBBLE_GAP;
+        assert_eq!(isl.bubble_at(win, 1.0, anchor, false, (mx - step, below.1)), Some(Command::Previous));
+        assert_eq!(isl.bubble_at(win, 1.0, anchor, false, (mx + step, below.1)), Some(Command::Next));
+        assert_eq!(isl.bubble_at(win, 1.0, anchor, false, (mx, top - BUBBLE_OFFSET - BUBBLE_R)), None, "not above a top pill");
+        // The input/redraw box spans the pill, the gap and the row.
+        let (_, by, _, bh) = isl.bounds(win, 1.0, anchor, false, now);
+        assert!(by as f32 <= top && (by + bh as i32) as f32 >= below.1 + BUBBLE_R);
+        // A pill low on the screen grows upward: the row goes above it.
+        let (mx, top, _) = mid_of(&isl, true);
+        assert_eq!(isl.bubble_at(win, 1.0, anchor, true, (mx, top - BUBBLE_OFFSET - BUBBLE_R)), Some(Command::PlayPause));
+        // Left and right thirds: the row is flush with the pill's fixed edge, whatever the pill's width.
+        let row_w = 6.0 * BUBBLE_R + 2.0 * BUBBLE_GAP;
+        let (wide, anchor) = ((1400, 400), 700.0);
+        for (align, w) in [(0.0, 300.0), (0.0, 420.0), (1.0, 300.0), (1.0, 420.0)] {
+            isl.align = align;
+            isl.pill_w = w;
+            let (px, _, pw, _) = isl.compact_rect(wide, 1.0, anchor, false);
+            let c = isl.bubble_centers(wide, 1.0, anchor, false);
+            let (l, r) = (c[0].0 - BUBBLE_R, c[2].0 + BUBBLE_R);
+            assert!((r - l - row_w).abs() < 0.01);
+            if align == 0.0 {
+                assert!((l - px).abs() < 0.01 && (l - anchor).abs() < 0.01, "left edge pinned");
+            } else {
+                assert!((r - (px + pw)).abs() < 0.01 && (r - anchor).abs() < 0.01, "right edge pinned");
+            }
+        }
+        isl.expand(now);
+        assert_eq!(isl.bubble_at(win, 1.0, anchor, true, (mx, top - BUBBLE_OFFSET - BUBBLE_R)), None, "never on the card");
+    }
+
+    #[test]
+    fn two_row_pill_drops_an_empty_next_row() {
         let mut isl = Island::new(Instant::now());
         isl.rows = 2;
-        isl.title_text = "Mantra · JENNIE".into();
         isl.line.label.set("Pretty girls don't do drama");
         isl.line_next.label.set("This that pretty girl mantra");
         assert!(isl.shows_next_row());
         isl.line_next.label.set(" ");
-        assert!(!isl.shows_next_row(), "last line: nothing after it");
-        isl.line_next.label.set("This that pretty girl mantra");
-        isl.line.label.set("Mantra · JENNIE");
-        assert!(!isl.shows_next_row(), "title between lines");
+        assert!(!isl.shows_next_row(), "last line, or a title without artist: nothing under it");
         isl.rows = 1;
-        isl.line.label.set("Pretty girls don't do drama");
-        assert!(!isl.shows_next_row());
+        assert!(!isl.shows_next_row(), "one-row pill: no next lyric");
+        (isl.title_text, isl.artist_text) = ("Mantra".into(), "JENNIE".into());
+        isl.line.label.set("Mantra");
+        isl.line_next.label.set("JENNIE");
+        assert!(isl.shows_next_row(), "artist under the title, also on a one-row pill");
+        let mut t = Text::new();
+        isl.fit_pill(&mut t, 1.0, 11.0, 800.0, Instant::now(), false);
+        assert_eq!(isl.pill_h, pill_height_rows(11.0, 2), "the one-row pill grows a row for the artist");
     }
 
     #[test]

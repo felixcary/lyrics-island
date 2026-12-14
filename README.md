@@ -365,7 +365,7 @@ The app is `target/release/lyrics-island` (`lyrics-island.exe` on Windows).
 
 ## Desktop app usage
 
-Click the island to expand it: album art, previous/current/next lines, a seekable progress bar and playback buttons. Right-click it for Hide lyrics, Lock position, Click-through, Karaoke highlight, Settings and Quit. Default hotkeys:
+Point at the island for previous, play/pause and next buttons beside it (above it when it sits low on the screen). Click it to expand it: album art, previous/current/next lines, a seekable progress bar and playback buttons. Right-click it for Hide lyrics, Lock position, Click-through, Karaoke highlight, Settings and Quit. Default hotkeys:
 
 | Hotkey | Action |
 |---|---|

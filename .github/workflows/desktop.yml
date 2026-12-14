@@ -142,6 +142,39 @@ jobs:
           name: lyrics-island-${{ runner.os }}
           path: desktop/dist/*
 
+      # Starts the packaged app against a stand-in player on Now Playing and screenshots it; fails if the app dies.
+      # Not on tags, so a flaky desktop session can't hold up a release.
+      - name: Smoke test macOS app
+        if: runner.os == 'macOS' && !startsWith(github.ref, 'refs/tags/')
+        run: |
+          mkdir -p smoke
+          hdiutil attach -nobrowse -mountpoint /tmp/li dist/*.dmg
+          cp -R "/tmp/li/Lyrics Island.app" /tmp/
+          hdiutil detach /tmp/li
+          say -o /tmp/smoke.aiff "Lyrics Island smoke test"
+          swiftc -O packaging/macos-smoke.swift -o /tmp/np
+          /tmp/np /tmp/smoke.aiff 120 > smoke/now-playing.log 2>&1 &
+          sleep 3
+          "/tmp/Lyrics Island.app/Contents/MacOS/lyrics-island" > smoke/app.log 2>&1 &
+          app=$!
+          prev=0
+          for t in 10 25 45; do
+            sleep $((t - prev)); prev=$t
+            screencapture -x "smoke/screen-${t}s.png"
+          done
+          alive=1; kill -0 "$app" 2>/dev/null || alive=0
+          echo "--- app.log"; cat smoke/app.log
+          echo "--- now-playing.log"; cat smoke/now-playing.log
+          [ "$alive" = 1 ] || { echo "lyrics-island exited during the smoke test"; exit 1; }
+          kill "$app"
+
+      - name: Upload smoke test results
+        if: always() && runner.os == 'macOS' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-smoke
+          path: desktop/smoke/
+
   release:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
