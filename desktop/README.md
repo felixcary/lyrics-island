@@ -20,12 +20,12 @@ Download the build for your system from the [latest GitHub release](https://gith
 | Fedora, openSUSE, RHEL | `lyrics-island-<version>-1.x86_64.rpm` (`sudo dnf install ./lyrics-island-*.rpm`) |
 | Arch, Manjaro, EndeavourOS | `lyrics-island-<version>-1-x86_64.pkg.tar.zst` (`sudo pacman -U lyrics-island-*.pkg.tar.zst`) |
 | Any other Linux | `Lyrics_Island-<version>-x86_64.AppImage` (`chmod +x` and run), `lyrics-island-linux-x86_64.tar.gz` or the standalone `lyrics-island` binary |
-| Windows | `lyrics-island-<version>-windows-x86_64-setup.exe`: per-user installer with a Start menu entry and an uninstaller in Settings → Apps. Or the portable `lyrics-island-<version>-windows-x86_64.exe`. |
+| Windows | `lyrics-island-<version>-windows-x86_64-setup.exe`: per-user installer with a Start menu entry and an uninstaller in Settings → Apps. |
 | macOS (Apple silicon) | `Lyrics-Island-<version>-macos-arm64.dmg`: open it and drag **Lyrics Island** to Applications. The app is not notarized: right-click it and choose **Open** the first time. |
 
 Linux packages need OpenSSL 3 and glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later).
 
-To cut a release, bump `version` in `app/Cargo.toml`, then push a matching tag (`git tag v0.2.2 && git push origin v0.2.2`); the workflow attaches every package above to the GitHub release.
+To cut a release, bump `version` in `app/Cargo.toml`, add a `## [x.y.z]` section to `../CHANGELOG.md`, then push a matching tag (`git tag v0.3.0 && git push origin v0.3.0`); the workflow attaches every package above to the GitHub release and uses that changelog section as its notes.
 
 From the unpacked Linux tarball or from `desktop/` in a source checkout, `install.sh` installs the binary to `${PREFIX:-$HOME/.local}/bin/lyrics-island` together with the desktop entry and icon under `${XDG_DATA_HOME:-$HOME/.local/share}`:
 
@@ -52,7 +52,7 @@ The Windows installer is built from `packaging/lyrics-island.iss` with [Inno Set
 At start and then once a day the app asks the GitHub API for the latest release (`api.github.com/repos/yoelngl/lyrics-island/releases/latest`; no other data is sent). When it's newer than the running version:
 
 - **Windows, installed with Setup:** the new Setup is downloaded to `%LOCALAPPDATA%\lyrics-island\update\` and run silently the next time the app starts. Setup closes the app, replaces it and starts the new version.
-- **Everywhere else** (portable `.exe`, Linux packages, AppImage, macOS): the tray menu gets **Update available: \<version\>…**, which opens the release page.
+- **Everywhere else** (Linux packages, AppImage, macOS): the tray menu gets **Update available: \<version\>…**, which opens the release page.
 
 ## Settings and config
 

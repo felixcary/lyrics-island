@@ -43,8 +43,6 @@ const FOCUS_SETTLE: Duration = Duration::from_millis(150);
 /// Logical px the pointer must travel with the button down before a click becomes a window drag.
 const DRAG_PX: f64 = 7.0;
 const KEY_SEEK_MS: u64 = 5000;
-/// Volume percent per arrow key or wheel line on the volume row.
-const VOLUME_STEP: i16 = 5;
 /// Headroom around `EXPANDED_H` inside the fixed island canvas so spring settle never clips.
 const CANVAS_PAD_H: f32 = 24.0;
 /// Logical px kept between the island and any screen edge it is pushed against.
@@ -68,10 +66,6 @@ pub struct Ui {
     system_light: bool,
     mods: ModifiersState,
     scrub_frac: Option<f32>,
-    /// The volume slider is being dragged; the player's own (lagging) volume reports are ignored meanwhile.
-    vol_drag: bool,
-    /// Fractional volume percent scrolled but not applied yet.
-    wheel_acc: f32,
     /// The island lost focus; it collapses unless the shell (screenshot UI, overview) took it.
     focus_lost_at: Option<Instant>,
     /// Edge drag resizing the compact pill: physical cursor y and `island_rows` when it started.
@@ -129,8 +123,6 @@ impl Ui {
             system_light,
             mods: ModifiersState::empty(),
             scrub_frac: None,
-            vol_drag: false,
-            wheel_acc: 0.0,
             focus_lost_at: None,
             resize: None,
             cursors,
@@ -279,41 +271,11 @@ impl Ui {
         } else {
             self.settings.set_status_line("No active media player");
         }
-        self.isl.shuffle = state.as_ref().and_then(|p| p.shuffle);
-        self.isl.repeat = state.as_ref().and_then(|p| p.repeat);
-        if !self.vol_drag {
-            self.isl.volume = state.as_ref().and_then(|p| p.volume);
-        }
         self.player = state;
         self.isl_s.redraw();
         if let Some(s) = self.set_s.as_mut() {
             s.redraw();
         }
-    }
-
-    /// Shows `pct` now and asks the player for it; None when it's already there or there's no volume.
-    fn set_volume(&mut self, pct: u8) -> Option<UiAction> {
-        let pct = pct.min(100);
-        let cur = self.isl.volume?;
-        if (cur * 100.0).round() as u8 == pct {
-            return None;
-        }
-        self.isl.volume = Some(f64::from(pct) / 100.0);
-        if let Some(p) = self.player.as_mut() {
-            p.volume = self.isl.volume;
-        }
-        self.isl_s.redraw();
-        Some(UiAction::Player(Command::SetVolume(pct)))
-    }
-
-    fn step_volume(&mut self, delta: i16) -> Option<UiAction> {
-        let cur = (self.isl.volume? * 100.0).round() as i16;
-        self.set_volume((cur + delta).clamp(0, 100) as u8)
-    }
-
-    fn volume_pct_under(&self) -> u8 {
-        let (_, y) = self.cursor_logical_in_expanded();
-        self.isl.volume_pct(y)
     }
 
     pub fn set_lyrics(&mut self, lyrics: Option<Arc<Lyrics>>) {
@@ -401,10 +363,6 @@ impl Ui {
                     self.isl_s.redraw();
                     return out;
                 }
-                if self.vol_drag {
-                    out.extend(self.set_volume(self.volume_pct_under()));
-                    return out;
-                }
                 let locked = self.cfg.island_locked;
                 let s = &mut self.isl_s;
                 if let Some(p0) = s.press {
@@ -421,19 +379,6 @@ impl Ui {
                     }
                 }
                 self.sync_cursor(now);
-            }
-            WindowEvent::MouseWheel { delta, .. } if self.isl.expanded && self.hit_under() == Some(Hit::Volume) => {
-                // By distance, not per event: touchpads send many small pixel deltas.
-                let lines = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y,
-                    MouseScrollDelta::PixelDelta(p) => (p.y / 40.0) as f32,
-                };
-                self.wheel_acc += lines * f32::from(VOLUME_STEP);
-                let steps = self.wheel_acc.trunc();
-                self.wheel_acc -= steps;
-                if steps != 0.0 {
-                    out.extend(self.step_volume(steps as i16));
-                }
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 self.end_drag(event_loop, kind, true, now, &mut out);
@@ -456,13 +401,6 @@ impl Ui {
                                 self.isl_s.redraw();
                                 return out;
                             }
-                            if hit == Some(Hit::Volume) {
-                                self.isl_s.press = None;
-                                self.isl.pressed = Some(Hit::Volume);
-                                self.vol_drag = true;
-                                out.extend(self.set_volume(self.volume_pct_under()));
-                                return out;
-                            }
                             self.isl_s.press = Some(self.isl_s.cursor);
                             self.isl.pressed = hit;
                             self.isl_s.redraw();
@@ -474,11 +412,6 @@ impl Ui {
                         if self.resize.is_some() {
                             self.finish_resize(&mut out);
                             self.sync_cursor(now);
-                            return out;
-                        }
-                        if std::mem::take(&mut self.vol_drag) {
-                            self.isl.pressed = None;
-                            self.isl_s.redraw();
                             return out;
                         }
                         if let Some(frac) = self.scrub_frac.take() {
@@ -907,21 +840,9 @@ impl Ui {
     fn activate_hit(&mut self, el: &ActiveEventLoop, hit: Hit, now: Instant) -> Option<UiAction> {
         match hit {
             Hit::Button(cmd) => Some(UiAction::Player(cmd)),
-            Hit::Shuffle => {
-                let on = !self.isl.shuffle?;
-                self.isl.shuffle = Some(on);
-                self.isl_s.redraw();
-                Some(UiAction::Player(Command::SetShuffle(on)))
-            }
-            Hit::Repeat => {
-                let next = self.isl.repeat?.next();
-                self.isl.repeat = Some(next);
-                self.isl_s.redraw();
-                Some(UiAction::Player(Command::SetRepeat(next)))
-            }
             Hit::PrevLine => self.prev_line_target_ms().map(|ms| self.seek(ms)),
             Hit::NextLine => self.next_line_target_ms().map(|ms| self.seek(ms)),
-            Hit::Progress | Hit::Volume => None,
+            Hit::Progress => None,
             Hit::Menu(item) => self.activate_menu(el, item, now),
         }
     }
@@ -967,11 +888,9 @@ impl Ui {
                 None => None,
             },
             Key::Named(NamedKey::Space) => match self.isl.focus {
-                Some(f) if f != Hit::Progress && f != Hit::Volume => self.activate_hit(el, f, now),
+                Some(f) if f != Hit::Progress => self.activate_hit(el, f, now),
                 _ => Some(UiAction::Player(Command::PlayPause)),
             },
-            Key::Named(NamedKey::ArrowLeft) if self.isl.focus == Some(Hit::Volume) => self.step_volume(-VOLUME_STEP),
-            Key::Named(NamedKey::ArrowRight) if self.isl.focus == Some(Hit::Volume) => self.step_volume(VOLUME_STEP),
             Key::Named(NamedKey::ArrowLeft) => {
                 let pos = self.player.as_ref()?.position_now();
                 Some(self.seek(pos.saturating_sub(KEY_SEEK_MS)))

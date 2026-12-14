@@ -94,9 +94,6 @@ impl Emitter {
                 a.track != b.track
                     || a.status != b.status
                     || a.rate != b.rate
-                    || a.shuffle != b.shuffle
-                    || a.repeat != b.repeat
-                    || a.volume != b.volume
                     || (a.position_now() as f64 - b.position_ms as f64).abs() > SEEK_MS
             }
             _ => true,
@@ -158,9 +155,6 @@ mod tests {
             position_ms: pos,
             at: Instant::now(),
             rate: 1.0,
-            shuffle: None,
-            repeat: None,
-            volume: None,
         };
         e.push(None);
         e.push(None);

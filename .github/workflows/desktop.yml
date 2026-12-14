@@ -82,7 +82,7 @@ jobs:
       - name: Package Windows
         if: runner.os == 'Windows'
         run: |
-          mkdir dist && cp target/release/lyrics-island.exe "dist/lyrics-island-$VERSION-windows-x86_64.exe"
+          mkdir dist
           choco install innosetup -y --no-progress
           # MSYS would rewrite /D and /O as paths.
           MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DAppVersion=$VERSION" "/O$(cygpath -w "$PWD/dist")" packaging/lyrics-island.iss
@@ -149,11 +149,18 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Release notes from CHANGELOG.md
+        run: |
+          # The "## [x.y.z]" section for this tag, up to the next version heading.
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## \[/ { on = index($0, "## [" v "]") == 1; next } on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "CHANGELOG.md has no section for $GITHUB_REF_NAME"; exit 1; }
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          body_path: notes.md
           generate_release_notes: true

@@ -93,9 +93,6 @@ impl Info {
             position_ms: self.elapsed_ms.max(0.0) as u64,
             at: Instant::now(),
             rate: if self.rate > 0.0 { self.rate } else { 1.0 },
-            shuffle: None,
-            repeat: None,
-            volume: None,
         })
     }
 }
@@ -203,8 +200,6 @@ fn send_helper(dylib: &PathBuf, cmd: Command, emit: &mut Emitter) {
             proc.env("LYRICS_ISLAND_CMD", "seek").env("LYRICS_ISLAND_POS_MS", ms.to_string());
             emit.push_seek(ms);
         }
-        // shortcut: shuffle/repeat/volume not wired on macOS yet (state reports None, so the card disables them).
-        Command::SetShuffle(_) | Command::SetRepeat(_) | Command::SetVolume(_) => return,
     }
     let _ = proc.status();
 }
@@ -223,7 +218,6 @@ fn send_script(player: &str, cmd: Command, emit: &mut Emitter) {
             let sec = ms as f64 / 1000.0;
             format!(r#"const a = Application("{player}"); if (a.running()) a.playerPosition = {sec};"#)
         }
-        Command::SetShuffle(_) | Command::SetRepeat(_) | Command::SetVolume(_) => return,
     };
     let _ = osascript(&script, None);
 }

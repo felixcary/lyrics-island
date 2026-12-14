@@ -205,7 +205,7 @@ On GNOME, pick one of the two; running both shows two islands.
 
 Windows 10 or 11, 64-bit. No administrator rights needed.
 
-1. Download `lyrics-island-<version>-windows-x86_64-setup.exe` (the installer is in releases after v0.1.0; v0.1.0 has only the portable `.exe` below).
+1. Download `lyrics-island-<version>-windows-x86_64-setup.exe`.
 2. Run it. The build is not signed, so SmartScreen may say *Windows protected your PC*: click **More info**, then **Run anyway**.
 3. Click through Setup. It installs to `%LOCALAPPDATA%\Programs\Lyrics Island\`, adds **Lyrics Island** to the Start menu (so you can find it by typing "Lyrics" in the taskbar search), and starts the app.
 4. The island appears at the top centre of the screen, and an icon appears in the system tray (it may be hidden behind the `^` arrow).
@@ -216,8 +216,6 @@ Any player that shows up in the Windows volume / media flyout works (Spotify, br
 **Updates:** the installed app checks GitHub for a new release when it starts and once a day. When there is one, it downloads the new Setup in the background and installs it silently the next time the app starts, then reopens itself.
 
 **Uninstall:** **Settings → Apps → Installed apps → Lyrics Island → Uninstall**. This also removes the Start menu entry and **Launch at login**. Settings (`%APPDATA%\lyrics-island\`) and the lyrics cache (`%LOCALAPPDATA%\lyrics-island\`) are kept; delete them by hand if you like.
-
-**Portable instead:** `lyrics-island-<version>-windows-x86_64.exe` runs without installing. Move it to a permanent folder before the first start: **Launch at login** is switched on then and remembers its location. The portable copy doesn't update itself; the tray shows **Update available** with a link to the release instead.
 
 ### macOS
 
@@ -453,7 +451,7 @@ glib-compile-schemas schemas/
 | `schemas/` | Settings schema |
 | `desktop/` | Rust desktop app; see [`desktop/README.md`](desktop/README.md) |
 
-To publish a desktop release, bump `version` in `desktop/app/Cargo.toml` and push a matching tag (`git tag v0.2.2 && git push origin v0.2.2`); the `Desktop app` workflow builds every package above and attaches it to the GitHub release.
+To publish a desktop release, bump `version` in `desktop/app/Cargo.toml`, add a `## [x.y.z]` section to `CHANGELOG.md`, and push a matching tag (`git tag v0.3.0 && git push origin v0.3.0`); the `Desktop app` workflow builds every package above and attaches it to the GitHub release, with that changelog section as the release notes.
 
 ## License
 

@@ -10,7 +10,7 @@ use tiny_skia::{
 
 use super::text::{style, Label, Rgba, Style, Text};
 use super::{ease_in_out_quad, ease_out_quart, ease_out_quad, ease_out_spring, rrect, Anim};
-use crate::model::{Command, Repeat};
+use crate::model::Command;
 
 pub const PILL_H: f32 = 34.0;
 pub const PILL_MIN_W: f32 = 184.0;
@@ -32,16 +32,6 @@ const BUTTON_Y: f32 = 230.0;
 const BUTTON_R: f32 = 18.0;
 /// 44px diameter hit target around each transport button, leaving 20px clear gap between neighbors.
 const BUTTON_HIT_R: f32 = 22.0;
-/// Shuffle and repeat sit at the ends of the transport row.
-const SHUFFLE_X: f32 = EXPANDED_W / 2.0 - 128.0;
-const REPEAT_X: f32 = EXPANDED_W / 2.0 + 128.0;
-const TOGGLE_R: f32 = 16.0;
-/// Vertical volume slider in the column under the card's equalizer bars, speaker icon below it.
-const VOLUME_X: f32 = EXPANDED_W - CARD_PAD_X - BARS_W / 2.0;
-const VOLUME_TRACK_Y: (f32, f32) = (66.0, 150.0);
-const VOLUME_ICON_Y: f32 = 164.0;
-/// Lyric lines stop short of the volume column.
-const LINES_W: f32 = VOLUME_X - 14.0 - CARD_PAD_X;
 const CREDIT_Y: f32 = 258.0;
 const DEFAULT_TRACK_X: (f32, f32) = (62.0, EXPANDED_W - 62.0);
 
@@ -79,9 +69,6 @@ const MENU_LABEL: Style = style(13.33, 18.0, 400);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
     Button(Command),
-    Shuffle,
-    Repeat,
-    Volume,
     Progress,
     PrevLine,
     NextLine,
@@ -385,12 +372,6 @@ pub struct Island {
     pub total: Label,
     pub credit: Label,
     scrub_elapsed: Label,
-    volume_label: Label,
-    repeat_one: Label,
-    /// Player's shuffle / repeat / volume (0.0..=1.0); None hides that control's function (drawn dimmed).
-    pub shuffle: Option<bool>,
-    pub repeat: Option<Repeat>,
-    pub volume: Option<f64>,
     pub pressed: Option<Hit>,
     pub focus: Option<Hit>,
     pub left_at: Option<Instant>,
@@ -435,15 +416,6 @@ impl Island {
             total: Label::new(),
             credit: Label::new(),
             scrub_elapsed: Label::new(),
-            volume_label: Label::new(),
-            repeat_one: {
-                let mut l = Label::new();
-                l.set("1");
-                l
-            },
-            shuffle: None,
-            repeat: None,
-            volume: None,
             pressed: None,
             focus: None,
             left_at: None,
@@ -683,32 +655,19 @@ impl Island {
         {
             return Some(Hit::Button(cmd));
         }
-        let on_toggle = |cx: f32| (x - cx).powi(2) + (y - BUTTON_Y).powi(2) <= BUTTON_HIT_R * BUTTON_HIT_R;
-        if self.shuffle.is_some() && on_toggle(SHUFFLE_X) {
-            return Some(Hit::Shuffle);
-        }
-        if self.repeat.is_some() && on_toggle(REPEAT_X) {
-            return Some(Hit::Repeat);
-        }
-        if self.volume.is_some()
-            && (x - VOLUME_X).abs() <= 10.0
-            && (VOLUME_TRACK_Y.0 - 8.0..=VOLUME_TRACK_Y.1 + 8.0).contains(&y)
-        {
-            return Some(Hit::Volume);
-        }
         if has_len && (CARD_PAD_X..=EXPANDED_W - CARD_PAD_X).contains(&x) && (178.0..=206.0).contains(&y) {
             return Some(Hit::Progress);
         }
         if has_prev
             && !self.prev.text().is_empty()
-            && (CARD_PAD_X - 6.0..=CARD_PAD_X + LINES_W).contains(&x)
+            && (CARD_PAD_X - 6.0..=EXPANDED_W - CARD_PAD_X + 6.0).contains(&x)
             && (80.0..=105.0).contains(&y)
         {
             return Some(Hit::PrevLine);
         }
         if has_next
             && !self.next.text().is_empty()
-            && (CARD_PAD_X - 6.0..=CARD_PAD_X + LINES_W).contains(&x)
+            && (CARD_PAD_X - 6.0..=EXPANDED_W - CARD_PAD_X + 6.0).contains(&x)
             && (152.0..=177.0).contains(&y)
         {
             return Some(Hit::NextLine);
@@ -720,12 +679,6 @@ impl Island {
     pub fn progress_frac(&self, x: f32) -> f32 {
         let (x0, x1) = self.track_x;
         ((x - x0) / (x1 - x0).max(1.0)).clamp(0.0, 1.0)
-    }
-
-    /// Maps logical `y` relative to the expanded card origin to a volume percentage (top = 100 %).
-    pub fn volume_pct(&self, y: f32) -> u8 {
-        let (y0, y1) = VOLUME_TRACK_Y;
-        (((y1 - y) / (y1 - y0)).clamp(0.0, 1.0) * 100.0).round() as u8
     }
 
     /// Cycles keyboard focus forward (`Tab`) or backward (`Shift+Tab`) through active expanded controls.
@@ -744,16 +697,7 @@ impl Island {
             items.push(Hit::Progress);
         }
         if !self.menu {
-            if self.shuffle.is_some() {
-                items.push(Hit::Shuffle);
-            }
             items.extend(BUTTONS.iter().map(|&(_, cmd)| Hit::Button(cmd)));
-            if self.repeat.is_some() {
-                items.push(Hit::Repeat);
-            }
-            if self.volume.is_some() {
-                items.push(Hit::Volume);
-            }
         }
         let next = match self.focus.and_then(|cur| items.iter().position(|&item| item == cur)) {
             Some(i) if reverse => items[(i + items.len() - 1) % items.len()],
@@ -944,10 +888,9 @@ impl Island {
         draw_bars(pm, c.bars, (x(bars_x), y(46.0)), 20.0, s, pal.primary.alpha(a));
 
         let text_w = (EXPANDED_W - 2.0 * CARD_PAD_X) * s;
-        let lines_w = LINES_W * s;
-        self.prev.layout(t, SIDE, s, lines_w, 1);
-        self.next.layout(t, SIDE, s, lines_w, 1);
-        self.cur.label.layout(t, CUR, s, lines_w, 2);
+        self.prev.layout(t, SIDE, s, text_w, 1);
+        self.next.layout(t, SIDE, s, text_w, 1);
+        self.cur.label.layout(t, CUR, s, text_w, 2);
 
         let can_prev = c.has_prev_line && !self.prev.text().is_empty();
         let prev_col = if can_prev && self.focus == Some(Hit::PrevLine) {
@@ -959,7 +902,7 @@ impl Island {
         if can_prev && self.focus == Some(Hit::PrevLine) {
             stroke(
                 pm,
-                rrect(x(CARD_PAD_X - 6.0), y(82.0), (LINES_W + 12.0) * s, 24.0 * s, 12.0 * s),
+                rrect(x(CARD_PAD_X - 6.0), y(82.0), (EXPANDED_W - 2.0 * (CARD_PAD_X - 6.0)) * s, 24.0 * s, 12.0 * s),
                 2.0 * s,
                 pal.focus_ring.alpha(a),
             );
@@ -992,7 +935,7 @@ impl Island {
         if can_next && self.focus == Some(Hit::NextLine) {
             stroke(
                 pm,
-                rrect(x(CARD_PAD_X - 6.0), y(152.0), (LINES_W + 12.0) * s, 24.0 * s, 12.0 * s),
+                rrect(x(CARD_PAD_X - 6.0), y(152.0), (EXPANDED_W - 2.0 * (CARD_PAD_X - 6.0)) * s, 24.0 * s, 12.0 * s),
                 2.0 * s,
                 pal.focus_ring.alpha(a),
             );
@@ -1065,69 +1008,6 @@ impl Island {
                     pal.focus_ring.alpha(a),
                 );
             }
-        }
-
-        // Shuffle and repeat: accent when on, dimmed when the player can't do them.
-        let toggles = [
-            (SHUFFLE_X, Hit::Shuffle, self.shuffle, false),
-            (REPEAT_X, Hit::Repeat, self.repeat.map(|r| r != Repeat::Off), self.repeat == Some(Repeat::One)),
-        ];
-        for (bx, hit, on, one) in toggles {
-            let (cx, cy) = (x(bx), y(BUTTON_Y));
-            let ink = match on {
-                Some(true) => pal.accent.alpha(a),
-                Some(false) => pal.primary.alpha(a),
-                None => pal.primary.alpha(0.3 * a),
-            };
-            if on.is_some() {
-                glass_button(pm, (cx, cy), TOGGLE_R * s, s, pal, self.lift(hit), a);
-            }
-            let w = 1.8 * s;
-            if hit == Hit::Shuffle {
-                shuffle_icon(pm, cx, cy, s, w, ink);
-            } else {
-                repeat_icon(pm, cx, cy, s, w, ink);
-                if one {
-                    self.repeat_one.layout(t, style(8.0, 9.0, 700), s, 20.0 * s, 1);
-                    let ow = self.repeat_one.width();
-                    t.draw(pm, &self.repeat_one, (cx - ow / 2.0, cy - 4.5 * s), ink, clip, None);
-                }
-            }
-            if self.focus == Some(hit) {
-                stroke(pm, PathBuilder::from_circle(cx, cy, (TOGGLE_R + 2.0) * s), 2.0 * s, pal.focus_ring.alpha(a));
-            }
-        }
-
-        // Vertical volume slider under the bars, filled from the bottom; the percentage shows beside the knob while in use.
-        let vol = self.volume.map(|v| v.clamp(0.0, 1.0) as f32);
-        let vol_a = if vol.is_some() { a } else { 0.3 * a };
-        let vcx = x(VOLUME_X);
-        let (vy0, vy1) = (y(VOLUME_TRACK_Y.0), y(VOLUME_TRACK_Y.1));
-        let vol_active = vol.is_some()
-            && (self.focus == Some(Hit::Volume) || self.pressed == Some(Hit::Volume));
-        let vw = if vol_active { 6.0 * s } else { 4.0 * s };
-        fill(pm, rrect(vcx - vw / 2.0, vy0, vw, vy1 - vy0, vw / 2.0), pal.track_bg.alpha(vol_a));
-        if let Some(v) = vol {
-            let fill_h = (vy1 - vy0) * v;
-            fill(pm, rrect(vcx - vw / 2.0, vy1 - fill_h, vw, fill_h, vw / 2.0), pal.progress.alpha(a));
-            if vol_active {
-                let ky = vy1 - fill_h;
-                fill(pm, PathBuilder::from_circle(vcx, ky, 6.0 * s), pal.progress.alpha(a));
-                self.volume_label.set(&format!("{}%", (v * 100.0).round()));
-                self.volume_label.layout(t, TIME, s, 44.0 * s, 1);
-                let lw = self.volume_label.width();
-                let ly = (ky - TIME.line / 2.0 * s).clamp(vy0 - 6.0 * s, vy1 - TIME.line * s + 6.0 * s);
-                t.draw(pm, &self.volume_label, (vcx - 12.0 * s - lw, ly), pal.primary.alpha(a), (eox, eoy, eox + EXPANDED_W * s, eoy + EXPANDED_H * s), None);
-            }
-        }
-        speaker_icon(pm, vcx, y(VOLUME_ICON_Y), s, vol.unwrap_or(1.0), pal.primary.alpha(vol_a));
-        if vol_active && self.focus == Some(Hit::Volume) {
-            stroke(
-                pm,
-                rrect(vcx - 10.0 * s, vy0 - 8.0 * s, 20.0 * s, (vy1 - vy0) + 16.0 * s, 10.0 * s),
-                2.0 * s,
-                pal.focus_ring.alpha(a),
-            );
         }
 
         self.credit.layout(t, CREDIT, s, text_w, 1);
@@ -1263,59 +1143,6 @@ fn draw_bars(pm: &mut Pixmap, bars: [f32; 4], pos: (f32, f32), max_h: f32, s: f3
         let h = (3.0 + v * (max_h - 3.0)) * s;
         fill(pm, rrect(x + i as f32 * 5.0 * s, cy - h / 2.0, 3.0 * s, h, 1.5 * s), color);
     }
-}
-
-/// Two crossing arrows.
-fn shuffle_icon(pm: &mut Pixmap, cx: f32, cy: f32, s: f32, w: f32, ink: Rgba) {
-    let mut pb = PathBuilder::new();
-    pb.move_to(cx - 7.0 * s, cy - 5.0 * s);
-    pb.cubic_to(cx - 1.0 * s, cy - 5.0 * s, cx + 1.0 * s, cy + 5.0 * s, cx + 6.0 * s, cy + 5.0 * s);
-    pb.move_to(cx - 7.0 * s, cy + 5.0 * s);
-    pb.cubic_to(cx - 1.0 * s, cy + 5.0 * s, cx + 1.0 * s, cy - 5.0 * s, cx + 6.0 * s, cy - 5.0 * s);
-    stroke(pm, pb.finish(), w, ink);
-    let mut heads = PathBuilder::new();
-    for dy in [-5.0, 5.0] {
-        tri(&mut heads, [(cx + 9.0 * s, cy + dy * s), (cx + 5.0 * s, cy + (dy - 3.0) * s), (cx + 5.0 * s, cy + (dy + 3.0) * s)]);
-    }
-    fill(pm, heads.finish(), ink);
-}
-
-/// A rounded loop with an arrowhead.
-fn repeat_icon(pm: &mut Pixmap, cx: f32, cy: f32, s: f32, w: f32, ink: Rgba) {
-    stroke(pm, rrect(cx - 8.0 * s, cy - 5.5 * s, 16.0 * s, 11.0 * s, 4.0 * s), w, ink);
-    let mut head = PathBuilder::new();
-    tri(&mut head, [(cx + 3.5 * s, cy - 5.5 * s), (cx - 0.5 * s, cy - 8.5 * s), (cx - 0.5 * s, cy - 2.5 * s)]);
-    fill(pm, head.finish(), ink);
-}
-
-/// Speaker with 0-2 sound waves by `level`, or a cross when muted.
-fn speaker_icon(pm: &mut Pixmap, cx: f32, cy: f32, s: f32, level: f32, ink: Rgba) {
-    let mut body = PathBuilder::new();
-    body.move_to(cx - 8.0 * s, cy - 3.0 * s);
-    body.line_to(cx - 4.5 * s, cy - 3.0 * s);
-    body.line_to(cx, cy - 7.0 * s);
-    body.line_to(cx, cy + 7.0 * s);
-    body.line_to(cx - 4.5 * s, cy + 3.0 * s);
-    body.line_to(cx - 8.0 * s, cy + 3.0 * s);
-    body.close();
-    fill(pm, body.finish(), ink);
-    let mut waves = PathBuilder::new();
-    if level <= 0.0 {
-        waves.move_to(cx + 3.0 * s, cy - 3.5 * s);
-        waves.line_to(cx + 9.0 * s, cy + 3.5 * s);
-        waves.move_to(cx + 9.0 * s, cy - 3.5 * s);
-        waves.line_to(cx + 3.0 * s, cy + 3.5 * s);
-    } else {
-        for (i, r) in [4.0f32, 8.0].into_iter().enumerate() {
-            if i == 1 && level < 0.5 {
-                break;
-            }
-            let (dx, dy) = (r * 0.7 * s, r * 0.7 * s);
-            waves.move_to(cx + 2.0 * s + dx * 0.4, cy - dy);
-            waves.quad_to(cx + 2.0 * s + r * s, cy, cx + 2.0 * s + dx * 0.4, cy + dy);
-        }
-    }
-    stroke(pm, waves.finish(), 1.6 * s, ink);
 }
 
 fn tri(pb: &mut PathBuilder, p: [(f32, f32); 3]) {
@@ -1544,28 +1371,6 @@ mod tests {
         assert_eq!(isl.hit_at(mid, 92.0, false, true, true), None);
         assert_eq!(isl.hit_at(mid, 164.0, true, true, true), Some(Hit::NextLine));
         assert_eq!(isl.hit_at(mid, 164.0, true, false, true), None);
-
-        // Shuffle, repeat and volume only take clicks when the player supports them (LiMusic: volume only).
-        assert_eq!(isl.hit_at(SHUFFLE_X, BUTTON_Y, true, true, true), None);
-        assert_eq!(isl.hit_at(REPEAT_X, BUTTON_Y, true, true, true), None);
-        let vmid = (VOLUME_TRACK_Y.0 + VOLUME_TRACK_Y.1) / 2.0;
-        assert_ne!(isl.hit_at(VOLUME_X, vmid, true, true, true), Some(Hit::Volume), "no volume: no slider target");
-        (isl.shuffle, isl.repeat, isl.volume) = (Some(false), Some(Repeat::Off), Some(0.5));
-        assert_eq!(isl.hit_at(SHUFFLE_X, BUTTON_Y, true, true, true), Some(Hit::Shuffle));
-        assert_eq!(isl.hit_at(REPEAT_X, BUTTON_Y, true, true, true), Some(Hit::Repeat));
-        assert_eq!(isl.hit_at(VOLUME_X, vmid, true, true, true), Some(Hit::Volume));
-        // Lyric line rows end before the volume column: pointing at a line never grabs the slider, and vice versa.
-        assert_eq!(isl.hit_at(VOLUME_X, 92.0, true, true, true), Some(Hit::Volume));
-        assert_eq!(isl.hit_at(CARD_PAD_X + LINES_W, 92.0, true, true, true), Some(Hit::PrevLine));
-        assert_eq!(isl.hit_at(VOLUME_X - 12.0, 92.0, true, true, true), None, "gap between the line and the slider");
-        assert_eq!(isl.hit_at(mid - 64.0, BUTTON_Y, true, true, true), Some(Hit::Button(Command::Previous)));
-        assert_eq!(isl.volume_pct(VOLUME_TRACK_Y.1 + 10.0), 0, "bottom is silent");
-        assert_eq!(isl.volume_pct(vmid), 50);
-        assert_eq!(isl.volume_pct(VOLUME_TRACK_Y.0 - 10.0), 100, "top is full");
-        // The column sits under the bars and above the progress bar; lyric lines stop before it.
-        const { assert!(VOLUME_TRACK_Y.0 > 46.0 + 10.0 && VOLUME_ICON_Y + 8.0 < 178.0) };
-        const { assert!(CARD_PAD_X + LINES_W < VOLUME_X - 10.0) };
-        assert_eq!([Repeat::Off.next(), Repeat::All.next(), Repeat::One.next()], [Repeat::All, Repeat::One, Repeat::Off]);
     }
 
     #[test]

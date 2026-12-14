@@ -1,0 +1,30 @@
+# Changelog
+
+Changes to the Lyrics Island desktop app. Each release on GitHub uses its section below as the release notes; releases up to 0.2.1 are described on the [releases page](https://github.com/yoelngl/lyrics-island/releases).
+
+## [0.3.0] - 2026-12-14
+
+### Lyrics pill
+- Drag the pill's bottom edge to switch between 1 row (current line) and 2 rows (current and next line).
+- Long lines wrap onto a second row instead of being cut off.
+- The pill grows away from the screen edge it sits near: to the right in the left third, to the left in the right third, both ways in the middle. Text follows the same side; the song title is always centred.
+- With 2 rows, the title or the last line of a song sits in the vertical middle.
+- Keeps 10px from screen edges, also after **Reset positions**, and stays clear of panels and docks. On multi-monitor setups it picks the screen it is closest to.
+
+### Expanded card
+- Stays open while a screenshot is taken or the GNOME overview is open (Linux).
+- A pointing-hand cursor over clickable controls replaces the hover highlights.
+- Fixed: clicking or dragging the progress bar, or clicking a lyric line, could briefly jump back to the old position (Linux).
+
+### Lyrics
+- New fallback sources: LastWave and lrc mux.
+- QQ Music's Chinese "no lyrics" placeholder is no longer shown for songs that aren't Chinese; the next source is tried instead.
+
+### App
+- Follows the system light/dark theme, switching live (Linux).
+- Settings has an **About** section with the version and credits, and a **Download update** button when a newer release exists.
+
+### Windows
+- Fixed a crash at startup.
+- Music playing in browsers is followed by the window title.
+- Releases ship only the Setup installer (`…-windows-x86_64-setup.exe`); the portable `.exe` is no longer published.
