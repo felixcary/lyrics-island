@@ -100,8 +100,8 @@ pub fn entry_match(entry: &PlayerEntry, p: &Seen) -> Option<Why> {
 
 /// Remembers which entry a browser player matched, until another listed site is seen or it leaves the bus. The
 /// site is only visible while its tab is the active one, so a playlist in a background tab keeps its match from
-/// song to song. No reset on Stopped: browsers report it for an instant between songs. Only Linux sees titles;
-/// on Windows (GSMTC has no page title) the album fallback below is what follows a browser.
+/// song to song. No reset on Stopped: browsers report it for an instant between songs. Titles are the browser's
+/// window titles (Linux: EWMH, Windows: its top-level windows); macOS has none.
 #[cfg(any(target_os = "linux", windows, test))]
 #[derive(Default)]
 pub struct StickySites {
@@ -197,10 +197,14 @@ mod tests {
     }
 
     #[test]
-    fn windows_browser_sessions_follow_music_by_album() {
-        // GSMTC app ids, which carry no page title.
+    fn windows_browser_sessions_follow_sites() {
+        // GSMTC app ids, with the browser's window titles; Chromium may not report the album.
         let list = default_entries();
         assert_eq!(rank(&list, &seen("Chrome", "Chrome", &[])), None, "a bare rank can't see the site");
+        let edge = ["Shape of You | YouTube Music - Personal - Microsoft\u{200b} Edge".to_owned()];
+        assert_eq!(StickySites::default().rank(&list, &seen("MSEdge", "MSEdge", &edge), ""), Some(0), "Edge window title");
+        let sc = ["Discover on SoundCloud - Google Chrome".to_owned()];
+        assert_eq!(StickySites::default().rank(&list, &seen("Chrome", "Chrome", &sc), ""), Some(1), "Chrome window title");
         let mut sticky = StickySites::default();
         assert_eq!(sticky.rank(&list, &seen("Chrome", "Chrome", &[]), "Divide"), Some(0), "Chrome playing music");
         assert_eq!(sticky.rank(&list, &seen("MSEdge", "MSEdge", &[]), "Divide"), Some(0), "Edge playing music");

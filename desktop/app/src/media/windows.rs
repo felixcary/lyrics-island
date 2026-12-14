@@ -1,10 +1,11 @@
 //! Global System Media Transport Controls (the media flyout's source), polled.
 
+use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use ::windows::core::Result;
+use ::windows::core::{Result, BOOL, PWSTR};
 use ::windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session,
     GlobalSystemMediaTransportControlsSessionManager as Manager,
@@ -12,7 +13,12 @@ use ::windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
 };
 use ::windows::Storage::Streams::DataReader;
+use ::windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+use ::windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use ::windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+use ::windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible};
 
 use super::players::{self, Seen};
 use super::{wait, Emitter, Msg, POLL};
@@ -81,8 +87,8 @@ pub(super) fn run(
 }
 
 /// The pinned session, else the followed session earliest in `allow`, the system's current session winning ties.
-/// Browser sessions carry no page title here, so a browser playing a track with an album is taken as the first
-/// enabled music site (`StickySites`), as on Linux when the site's tab was never in front.
+/// GSMTC gives browser sessions no page title, so sites are matched by the browser's window titles (the active
+/// tab's), as on Linux; `StickySites` keeps the match for background tabs and falls back to the album.
 fn pick_session(
     manager: Option<&Manager>,
     preferred: Option<&str>,
@@ -95,6 +101,8 @@ fn pick_session(
     let mut pinned = None;
     let mut best: Option<(usize, Session)> = None;
     let mut live = Vec::new();
+    // Read at most once per poll, and only when a browser has a session.
+    let mut windows: Option<Vec<(&'static str, String)>> = None;
     if let Ok(list) = m.GetSessions() {
         for i in 0..list.Size().unwrap_or(0) {
             let Ok(s) = list.GetAt(i) else { continue };
@@ -103,11 +111,17 @@ fn pick_session(
                 continue;
             }
             let name = pretty_app_id(&id);
-            let seen = Seen { id: &id, name: &name, titles: &[] };
-            let rank = if players::browser_token(&id, &name).is_some() {
-                sticky.rank(allow, &seen, &album(&s))
-            } else {
-                players::rank(allow, &seen)
+            let rank = match players::browser_token(&id, &name) {
+                Some(browser) => {
+                    let titles: Vec<String> = windows
+                        .get_or_insert_with(browser_windows)
+                        .iter()
+                        .filter(|(b, _)| *b == browser)
+                        .map(|(_, t)| t.clone())
+                        .collect();
+                    sticky.rank(allow, &Seen { id: &id, name: &name, titles: &titles }, &album(&s))
+                }
+                None => players::rank(allow, &Seen { id: &id, name: &name, titles: &[] }),
             };
             live.push(id.clone());
             if preferred == Some(id.as_str()) {
@@ -136,6 +150,47 @@ fn album(session: &Session) -> String {
         .and_then(|p| p.AlbumTitle())
         .map(|h| h.to_string())
         .unwrap_or_default()
+}
+
+/// Titles of visible top-level windows, each with the browser token of its process's exe (msedge.exe -> "edge").
+/// Windows of non-browser processes are skipped.
+fn browser_windows() -> Vec<(&'static str, String)> {
+    unsafe extern "system" fn push(hwnd: HWND, out: LPARAM) -> BOOL {
+        unsafe { (*(out.0 as *mut Vec<HWND>)).push(hwnd) };
+        BOOL(1)
+    }
+    let mut hwnds: Vec<HWND> = Vec::new();
+    let _ = unsafe { EnumWindows(Some(push), LPARAM(&mut hwnds as *mut Vec<HWND> as isize)) };
+    let mut browsers: HashMap<u32, Option<&'static str>> = HashMap::new();
+    let mut out = Vec::new();
+    let mut buf = [0u16; 512];
+    for hwnd in hwnds {
+        if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            continue;
+        }
+        let n = unsafe { GetWindowTextW(hwnd, &mut buf) };
+        if n <= 0 {
+            continue;
+        }
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        let browser = *browsers.entry(pid).or_insert_with(|| exe_path(pid).and_then(|p| players::browser_token(&pretty_app_id(&p), "")));
+        if let Some(b) = browser {
+            out.push((b, String::from_utf16_lossy(&buf[..n as usize])));
+        }
+    }
+    out
+}
+
+/// Full image path of a process, or None when it can't be opened (elevated or exited).
+fn exe_path(pid: u32) -> Option<String> {
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    let read = unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len) };
+    let _ = unsafe { CloseHandle(process) };
+    read.ok()?;
+    Some(String::from_utf16_lossy(&buf[..len as usize]))
 }
 
 fn pretty_app_id(id: &str) -> String {
