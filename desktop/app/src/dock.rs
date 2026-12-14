@@ -20,14 +20,16 @@ pub fn install(_proxy: &EventLoopProxy<AppEvent>) {
 unsafe fn install_jump_list() -> windows::core::Result<()> {
     use std::mem::ManuallyDrop;
 
-    use windows::core::{w, HSTRING, PWSTR};
+    use windows::core::{w, HSTRING};
     use windows::Win32::Storage::EnhancedStorage::PKEY_Title;
     use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0};
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
     use windows::Win32::System::Variant::VT_LPWSTR;
     use windows::Win32::UI::Shell::Common::{IObjectArray, IObjectCollection};
     use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-    use windows::Win32::UI::Shell::{DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW, ShellLink};
+    use windows::Win32::UI::Shell::{
+        DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW, SHStrDupW, ShellLink,
+    };
     use windows::core::Interface;
 
     let exe = std::env::current_exe().map_err(|e| windows::core::Error::new(windows::Win32::Foundation::E_FAIL, e.to_string()))?;
@@ -39,12 +41,13 @@ unsafe fn install_jump_list() -> windows::core::Result<()> {
     link.SetPath(&exe)?;
     link.SetArguments(w!("--settings"))?;
     link.SetIconLocation(&exe, 0)?;
-    let mut title: Vec<u16> = "Settings".encode_utf16().chain([0]).collect();
+    // PROPVARIANT's Drop runs PropVariantClear, which CoTaskMemFree's a VT_LPWSTR: the string must be COM memory.
+    let title = SHStrDupW(w!("Settings"))?;
     let pv = PROPVARIANT {
         Anonymous: PROPVARIANT_0 {
             Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
                 vt: VT_LPWSTR,
-                Anonymous: PROPVARIANT_0_0_0 { pwszVal: PWSTR(title.as_mut_ptr()) },
+                Anonymous: PROPVARIANT_0_0_0 { pwszVal: title },
                 ..Default::default()
             }),
         },
