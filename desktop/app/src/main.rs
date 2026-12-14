@@ -228,6 +228,11 @@ impl App {
                 self.cfg.ui.island_pos = None;
                 self.sync_all_and_save();
             }
+            UiAction::OpenUpdatePage => {
+                if let Some(url) = &self.update_page {
+                    open_url(url);
+                }
+            }
             UiAction::SetLrcDirs(dirs) => {
                 if self.cfg.lrc_dirs != dirs {
                     self.cfg.lrc_dirs = dirs;
@@ -453,6 +458,9 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::UpdateAvailable(u) => {
                 if let Some(t) = self.tray.as_mut() {
                     t.set_update(&u.version);
+                }
+                if let Some(ui) = self.ui.as_mut() {
+                    ui.set_update(&u.version);
                 }
                 self.update_page = Some(u.page);
             }

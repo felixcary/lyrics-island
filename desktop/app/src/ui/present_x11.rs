@@ -467,3 +467,23 @@ fn create_shm_file() -> File {
     }
     try_shm_in(&std::env::temp_dir()).expect("Wayland shm temp file")
 }
+
+/// Usable `[x, y, w, h]` rects (physical px) outside panels and docks with struts, from the window manager.
+/// Mutter publishes one per monitor in `_GTK_WORKAREAS_D<n>`; plain EWMH only one `_NET_WORKAREA` for the whole screen.
+/// Empty without an X11 display or when the window manager publishes neither.
+pub fn work_areas() -> Vec<[i32; 4]> {
+    let Ok((conn, screen)) = x11rb::connect(None) else { return Vec::new() };
+    let Some(root) = conn.setup().roots.get(screen).map(|s| s.root) else { return Vec::new() };
+    let prop = |name: &str| -> Option<Vec<i32>> {
+        let atom = conn.intern_atom(true, name.as_bytes()).ok()?.reply().ok()?.atom;
+        let reply = conn.get_property(false, root, atom, AtomEnum::CARDINAL, 0, 1024).ok()?.reply().ok()?;
+        let v = reply.value32()?.map(|v| v as i32).collect();
+        Some(v)
+    };
+    let desk = prop("_NET_CURRENT_DESKTOP").and_then(|v| v.first().copied()).unwrap_or(0).max(0) as usize;
+    let v = prop(&format!("_GTK_WORKAREAS_D{desk}"))
+        .filter(|v| v.len() >= 4)
+        .or_else(|| prop("_NET_WORKAREA").map(|v| v.into_iter().skip(desk * 4).take(4).collect()))
+        .unwrap_or_default();
+    v.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect()
+}

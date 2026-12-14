@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::model::{Line, Lyrics, Track};
-use parse::{parse_kpoe, parse_limusic, parse_lrc, parse_ttml, parse_unison, parse_yrc};
+use parse::{parse_kpoe, parse_limusic, parse_lrc, parse_ms_lines, parse_ttml, parse_unison, parse_yrc};
 use text::{clean_artist, clean_title, enc, first_artist, title_matches};
 
 const LIMUSIC: &str = "https://lyrics.limusic.app";
@@ -25,6 +25,8 @@ const KUGOU: &str = "https://lyrics.kugou.com";
 const LRCLIB: &str = "https://lrclib.net";
 const NETEASE: &str = "https://music.163.com";
 const QQ: &str = "https://c.y.qq.com";
+const LASTWAVE: &str = "https://clashgram.org/v1/lyrics";
+const LRCMUX: &str = "https://api.lrcmux.dev/get";
 const BETTER_RETRY: Duration = Duration::from_secs(8);
 const NEGATIVE_TTL_MS: u64 = 3600 * 1000;
 /// A source and whether it can ever return word timing.
@@ -61,8 +63,8 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool) -> Option
 
     // Album is part of the key: Better Lyrics matches on it, so a late-arriving album is a different query.
     let cache = dirs::cache_dir().map(|d| {
-        // v2: entries from before the word-first walk may hold line-only lyrics a word source now has.
-        let key = format!("v2\n{artist}\n{title}\n{dur}\n{}", track.album);
+        // v3: entries from before LastWave / lrc mux may hold line-only lyrics a word source now has.
+        let key = format!("v3\n{artist}\n{title}\n{dur}\n{}", track.album);
         d.join("lyrics-island").join("desktop").join(format!("{:016x}.json", fnv1a(key.as_bytes())))
     });
     if let Some(hit) = cache.as_deref().and_then(read_cache) {
@@ -71,7 +73,7 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool) -> Option
 
     let q = Query { title: &title, artist: &artist, first: first_artist(&artist), album: &track.album, dur };
     // Line-only sources (false) are skipped once a line-synced fallback is in hand.
-    let providers: [Provider; 9] = [
+    let providers: [Provider; 11] = [
         (limusic, true),
         (unison, true),
         (lyricsplus, true),
@@ -81,6 +83,9 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool) -> Option
         (netease, true),
         (qq, false),
         (kugou, false),
+        // Free community fallbacks, last: no uptime promise.
+        (lastwave, true),
+        (lrcmux, true),
     ];
     let mut found = walk(&providers, &q, cancelled)?;
     // The Better Lyrics browser extension fills the API cache when the song starts; give it time, then retry once.
@@ -320,6 +325,17 @@ fn lrclib(q: &Query) -> Found {
         |x| x["duration"].as_f64().unwrap_or(f64::NAN),
     );
     Some((parse_lrc(str_of(&hits.first()?["syncedLyrics"]))?, "LRCLIB"))
+}
+
+fn lastwave(q: &Query) -> Found {
+    let url = format!("{LASTWAVE}?title={}&artist={}&duration={}", enc(q.title), enc(q.first), q.dur);
+    Some((parse_ms_lines(&json(&url, &[])?)?, "LastWave"))
+}
+
+/// lrc mux asks every public provider and returns its best match; line-level answers have no `words`.
+fn lrcmux(q: &Query) -> Found {
+    let url = format!("{LRCMUX}?title={}&artist={}&duration={}", enc(q.title), enc(q.first), q.dur);
+    Some((parse_ms_lines(&json(&url, &[])?)?, "lrc mux"))
 }
 
 fn kugou(q: &Query) -> Found {

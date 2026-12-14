@@ -84,9 +84,9 @@ pub fn compact_art_size(font_pt: f32) -> f32 {
     (pill_height(font_pt) - 12.0).max(20.0)
 }
 
-/// Most lines the compact pill shows: previous, current and next.
-pub const MAX_ROWS: u8 = 3;
-/// The previous and next lines of a multi-row pill are this much smaller than the current line.
+/// Most lines the compact pill shows: current and next.
+pub const MAX_ROWS: u8 = 2;
+/// The next line of a two-row pill is this much smaller than the current line.
 const SIDE_SCALE: f32 = 0.82;
 /// Logical px along the pill's growing edge that resize it instead of moving it.
 const RESIZE_BAND: f32 = 6.0;
@@ -96,7 +96,7 @@ pub fn side_row_height(font_pt: f32) -> f32 {
     (font_pt * (96.0 / 72.0) * SIDE_SCALE * 1.35).round()
 }
 
-/// Logical height of the compact pill showing `rows` lines (1 = current, 2 = + next, 3 = + previous).
+/// Logical height of the compact pill showing `rows` lines (1 = current, 2 = + next).
 pub fn pill_height_rows(font_pt: f32, rows: u8) -> f32 {
     pill_height(font_pt) + f32::from(rows.clamp(1, MAX_ROWS) - 1) * side_row_height(font_pt)
 }
@@ -210,8 +210,8 @@ pub struct Ctx<'a> {
     pub light: bool,
     pub font_pt: f32,
     pub playing: bool,
-    /// Horizontal center of the compact pill inside the canvas, in physical px.
-    pub center_x: f32,
+    /// Fixed x of the compact pill inside the canvas (its `align` point: left edge, center or right edge), physical px.
+    pub anchor_x: f32,
     /// True when the pill sits near the bottom of the screen so the card expands upward.
     pub expand_up: bool,
     /// Seconds since the Ui started; drives the slow drift of the frosted art.
@@ -354,7 +354,7 @@ pub struct Island {
     pub expanded: bool,
     /// The expanded shape shows the right-click menu instead of the now-playing card.
     pub menu: bool,
-    /// Which compact-pill edge the expanded shape keeps fixed: 0.0 left (grows right), 0.5 center, 1.0 right.
+    /// Which pill point stays fixed as the pill and card grow: 0.0 left edge (grows right), 0.5 center, 1.0 right edge.
     pub align: f32,
     menu_labels: [Label; MENU.len()],
     pub w: Anim,
@@ -377,11 +377,12 @@ pub struct Island {
     pub left_at: Option<Instant>,
     /// Lines the compact pill shows (1..=MAX_ROWS); the Ui drops it to 1 while there are no lyrics.
     pub rows: u8,
-    /// Compact rows around `line`: the previous line (3 rows) and the next line (2+ rows).
-    pub line_prev: Swap,
+    /// Compact row under `line` when `rows` is 2: the next line.
     pub line_next: Swap,
     /// Logical width the compact pill wants for its current lines.
     pub pill_w: f32,
+    /// Track title the compact pill shows when no lyric line is active; always drawn centered.
+    pub title_text: String,
     /// Logical height of the compact pill for its current font size and rows.
     pub pill_h: f32,
     /// Last laid-out logical `(x0, x1)` bounds of the progress bar track.
@@ -420,9 +421,9 @@ impl Island {
             focus: None,
             left_at: None,
             rows: 1,
-            line_prev: Swap::new(),
             line_next: Swap::new(),
             pill_w: PILL_MIN_W,
+            title_text: String::new(),
             pill_h: PILL_H,
             track_x: DEFAULT_TRACK_X,
             mask: None,
@@ -433,7 +434,6 @@ impl Island {
     pub fn transitioning(&self, now: Instant) -> bool {
         !(self.w.done(now) && self.h.done(now) && self.compact_a.done(now) && self.expanded_a.done(now))
             || self.line.animating()
-            || self.line_prev.animating()
             || self.line_next.animating()
             || self.cur.animating()
     }
@@ -446,19 +446,42 @@ impl Island {
         let chrome = COMPACT_PAD_L + art + COMPACT_GAP + COMPACT_GAP + BARS_W + COMPACT_PAD_R;
         let max_w = max_w.max(PILL_MIN_W);
         let text_w = (max_w - chrome).max(1.0) * scale;
-        self.line.label.layout(t, style(line_px, line_h, 600), scale, text_w, 1);
+        // A current line wider than half the max pill wraps onto rows instead of stretching across the screen,
+        // never truncated: the narrowest width that still fits two rows (balanced), else as many rows as it needs.
+        let cur = style(line_px, line_h, 600);
+        self.line.label.layout(t, cur, scale, f32::MAX / 4.0, 1);
+        let natural = self.line.label.width();
+        let half_w = ((max_w * 0.5 - chrome).max(1.0)) * scale;
+        if natural > half_w {
+            let label = &mut self.line.label;
+            let mut fits = |w: f32| {
+                label.layout(t, cur, scale, w, 0);
+                label.lines() <= 2
+            };
+            let wrap_w = if fits(text_w) {
+                let (mut lo, mut hi) = ((natural / 2.0).floor().min(text_w), text_w);
+                while hi - lo > scale {
+                    let mid = ((lo + hi) / 2.0).round();
+                    if fits(mid) { hi = mid } else { lo = mid }
+                }
+                hi
+            } else {
+                text_w
+            };
+            self.line.label.layout(t, cur, scale, wrap_w, 0);
+        } else {
+            self.line.label.layout(t, cur, scale, text_w, 1);
+        }
         let side = style(line_px * SIDE_SCALE, side_row_height(font_pt), 500);
         let mut widest = self.line.label.width();
+        // Context rows never widen the pill past half the max or the current line, whichever is wider.
+        let side_w = half_w.max(widest).min(text_w);
         if self.rows >= 2 {
-            self.line_next.label.layout(t, side, scale, text_w, 1);
+            self.line_next.label.layout(t, side, scale, side_w, 1);
             widest = widest.max(self.line_next.label.width());
         }
-        if self.rows >= 3 {
-            self.line_prev.label.layout(t, side, scale, text_w, 1);
-            widest = widest.max(self.line_prev.label.width());
-        }
         self.pill_w = (widest / scale + chrome).clamp(PILL_MIN_W, max_w).round();
-        self.pill_h = pill_height_rows(font_pt, self.rows);
+        self.pill_h = pill_height_rows(font_pt, self.rows) + (self.line.label.lines() - 1) as f32 * line_h;
         if self.expanded {
             return;
         }
@@ -519,10 +542,15 @@ impl Island {
         self.expanded_a.set(1.0, 180, 55, ease_out_quad, now);
     }
 
-    /// Left edge of a `w`-wide shape: keeps the compact pill's `align` edge fixed, clamped to the canvas.
-    fn box_x(&self, win_w: f32, center_x: f32, scale: f32, w: f32) -> f32 {
-        let pw = (self.pill_w * scale).max(1.0);
-        (center_x - pw / 2.0 + (pw - w) * self.align).round().clamp(0.0, (win_w - w).max(0.0))
+    /// Whether the compact pill draws its next row. The track title (no lyric active), or a line with nothing
+    /// after it (end of song), shows alone in the vertical middle of the pill instead of over an empty row.
+    fn shows_next_row(&self) -> bool {
+        self.rows >= 2 && self.line.label.text() != self.title_text && !self.line_next.label.text().trim().is_empty()
+    }
+
+    /// Left edge of a `w`-wide shape: its `align` point sits on `anchor_x`, clamped to the canvas.
+    fn box_x(&self, win_w: f32, anchor_x: f32, w: f32) -> f32 {
+        (anchor_x - w * self.align).round().clamp(0.0, (win_w - w).max(0.0))
     }
 
     /// The caller re-runs fit_pill afterwards so the pill eases back to the current line.
@@ -531,7 +559,7 @@ impl Island {
             return;
         }
         self.expanded = false;
-        for row in [&mut self.line, &mut self.line_prev, &mut self.line_next] {
+        for row in [&mut self.line, &mut self.line_next] {
             if let Some(p) = row.pending.take() {
                 row.label.set(&p);
             }
@@ -550,13 +578,13 @@ impl Island {
         &self,
         win_size: (u32, u32),
         scale: f32,
-        center_x: f32,
+        anchor_x: f32,
         expand_up: bool,
         now: Instant,
     ) -> (f32, f32, f32, f32) {
         let w = (self.w.value(now) * scale).max(1.0);
         let h = (self.h.value(now) * scale).max(1.0);
-        let ox = self.box_x(win_size.0 as f32, center_x, scale, w);
+        let ox = self.box_x(win_size.0 as f32, anchor_x, w);
         let oy = box_y(win_size.1 as f32, expand_up, h);
         (ox, oy, w, h)
     }
@@ -567,21 +595,21 @@ impl Island {
         &self,
         win_size: (u32, u32),
         scale: f32,
-        center_x: f32,
+        anchor_x: f32,
         expand_up: bool,
     ) -> (f32, f32, f32, f32) {
         let cw = (self.pill_w * scale).max(1.0);
         let ch = (self.pill_h * scale).max(1.0);
-        (self.box_x(win_size.0 as f32, center_x, scale, cw), box_y(win_size.1 as f32, expand_up, ch), cw, ch)
+        (self.box_x(win_size.0 as f32, anchor_x, cw), box_y(win_size.1 as f32, expand_up, ch), cw, ch)
     }
 
     /// Whether physical `(px, py)` is on the compact pill's growing edge (bottom, or top when it grows upward),
     /// where a drag resizes the pill instead of moving it. Leaves the rounded ends out.
-    pub fn on_resize_edge(&self, win_size: (u32, u32), scale: f32, center_x: f32, expand_up: bool, p: (f32, f32)) -> bool {
+    pub fn on_resize_edge(&self, win_size: (u32, u32), scale: f32, anchor_x: f32, expand_up: bool, p: (f32, f32)) -> bool {
         if self.expanded {
             return false;
         }
-        let (x, y, w, h) = self.compact_rect(win_size, scale, center_x, expand_up);
+        let (x, y, w, h) = self.compact_rect(win_size, scale, anchor_x, expand_up);
         let r = (h / 2.0).min(30.0 * scale);
         let band = RESIZE_BAND * scale;
         let top = if expand_up { y } else { y + h - band };
@@ -589,10 +617,10 @@ impl Island {
     }
 
     /// Expanded card origin `(eox, eoy)` in physical px.
-    pub fn expanded_origin(&self, win_size: (u32, u32), scale: f32, center_x: f32, expand_up: bool) -> (f32, f32) {
+    pub fn expanded_origin(&self, win_size: (u32, u32), scale: f32, anchor_x: f32, expand_up: bool) -> (f32, f32) {
         let (cw, ch) = self.card_size();
         let (ew, eh) = (cw * scale, ch * scale);
-        (self.box_x(win_size.0 as f32, center_x, scale, ew), box_y(win_size.1 as f32, expand_up, eh))
+        (self.box_x(win_size.0 as f32, anchor_x, ew), box_y(win_size.1 as f32, expand_up, eh))
     }
 
     /// Padded integer physical bounding box `(x, y, w, h)` of the active shape for input masking and dirty blits.
@@ -600,11 +628,11 @@ impl Island {
         &self,
         win_size: (u32, u32),
         scale: f32,
-        center_x: f32,
+        anchor_x: f32,
         expand_up: bool,
         now: Instant,
     ) -> (i32, i32, u32, u32) {
-        let (ox, oy, w, h) = self.shape_rect(win_size, scale, center_x, expand_up, now);
+        let (ox, oy, w, h) = self.shape_rect(win_size, scale, anchor_x, expand_up, now);
         let x0 = (ox.floor() as i32 - 2).clamp(0, win_size.0 as i32);
         let y0 = (oy.floor() as i32 - 2).clamp(0, win_size.1 as i32);
         let x1 = ((ox + w).ceil() as i32 + 2).clamp(x0, win_size.0 as i32);
@@ -686,7 +714,7 @@ impl Island {
     pub fn render(&mut self, pm: &mut Pixmap, t: &mut Text, c: &Ctx) {
         let (s, now) = (c.scale, c.now);
         let win_size = (pm.width(), pm.height());
-        let (ox, oy, w, h) = self.shape_rect(win_size, s, c.center_x, c.expand_up, now);
+        let (ox, oy, w, h) = self.shape_rect(win_size, s, c.anchor_x, c.expand_up, now);
         let radius = (h / 2.0).min(30.0 * s);
         let Some(shape) = rrect(ox, oy, w, h, radius) else { return };
         let pal = Palette::for_theme(c.light, c.art_frost.is_some());
@@ -722,12 +750,12 @@ impl Island {
         let ca = self.compact_a.value(now);
         if ca > 0.01 {
             // Render compact content at its stationary compact box so small lyrics never moves when expanding/collapsing.
-            let crect = self.compact_rect(win_size, s, c.center_x, c.expand_up);
+            let crect = self.compact_rect(win_size, s, c.anchor_x, c.expand_up);
             self.render_compact(pm, t, c, crect, ca, pal);
         }
         let ea = self.expanded_a.value(now);
         if ea > 0.01 {
-            let eorig = self.expanded_origin(win_size, s, c.center_x, c.expand_up);
+            let eorig = self.expanded_origin(win_size, s, c.anchor_x, c.expand_up);
             if self.menu {
                 self.render_menu(pm, t, c, eorig, ea, pal);
             } else {
@@ -736,7 +764,7 @@ impl Island {
         }
 
         // Reuse the cached mask and apply it strictly over the active shape's bounding rows/cols.
-        let (bx, by, bw, bh) = self.bounds(win_size, s, c.center_x, c.expand_up, now);
+        let (bx, by, bw, bh) = self.bounds(win_size, s, c.anchor_x, c.expand_up, now);
         if self.mask.as_ref().is_none_or(|m| m.width() != win_size.0 || m.height() != win_size.1) {
             self.mask = Mask::new(win_size.0, win_size.1);
         }
@@ -802,24 +830,28 @@ impl Island {
         let (la, dy) = self.line.look(c.now);
         let x = cox + (COMPACT_PAD_L + art + COMPACT_GAP) * s;
         let right = cox + cw - (COMPACT_PAD_R + BARS_W + COMPACT_GAP) * s;
-        // Rows stack as one block centered in the pill: [previous,] current[, next].
-        let top = coy + (ch - (line_h + f32::from(self.rows - 1) * side_h) * s) / 2.0;
-        let cur_y = top + if self.rows >= 3 { side_h * s } else { 0.0 };
+        // Rows stack as one block centered in the pill: current (one or two wrapped lines)[, next].
+        let show_next = self.shows_next_row();
+        let cur_h = line_h * self.line.label.lines() as f32;
+        let cur_y = coy + (ch - (cur_h + if show_next { side_h } else { 0.0 }) * s) / 2.0;
         let y = cur_y + dy * s;
         let clip = (x, coy, right, coy + ch);
-        for (row, ry) in [(&self.line_prev, top, self.rows >= 3), (&self.line_next, cur_y + line_h * s, self.rows >= 2)]
-            .into_iter()
-            .filter_map(|(row, ry, on)| on.then_some((row, ry)))
-        {
+        // Lyric rows follow the pill's screen side (left, centered or right between the art and the bars);
+        // the track title shown between lyrics is always centered.
+        let align_of = |l: &Label| if l.text() == self.title_text { 0.5 } else { self.align };
+        let cx = |l: &Label| x + (right - x - l.width()).max(0.0) * align_of(l);
+        if show_next {
+            let (row, ry) = (&self.line_next, cur_y + cur_h * s);
             let (ra, rdy) = row.look(c.now);
-            t.draw(pm, &row.label, (x, ry + rdy * s), pal.secondary.alpha(a * ra), clip, None);
+            t.draw(pm, &row.label, (cx(&row.label), ry + rdy * s), pal.secondary.alpha(a * ra), clip, None);
         }
+        let (cur, lx, al) = (&self.line.label, cx(&self.line.label), align_of(&self.line.label));
         match &c.karaoke {
-            Some((line, word, frac)) if self.line.settled() && self.line.label.text() == *line => {
-                t.draw(pm, &self.line.label, (x, y), pal.karaoke_base.alpha(a * la), clip, None);
-                t.draw(pm, &self.line.label, (x, y), pal.primary.alpha(a * la), clip, Some((word.clone(), *frac)));
+            Some((line, word, frac)) if self.line.settled() && cur.text() == *line => {
+                t.draw_aligned(pm, cur, (lx, y), pal.karaoke_base.alpha(a * la), clip, None, al);
+                t.draw_aligned(pm, cur, (lx, y), pal.primary.alpha(a * la), clip, Some((word.clone(), *frac)), al);
             }
-            _ => t.draw(pm, &self.line.label, (x, y), pal.primary.alpha(a * la), clip, None),
+            _ => t.draw_aligned(pm, cur, (lx, y), pal.primary.alpha(a * la), clip, None, al),
         }
 
         let bar_h = (pill_height(c.font_pt) * 0.48).round().min(18.0);
@@ -1220,16 +1252,78 @@ mod tests {
     }
 
     #[test]
+    fn long_current_line_wraps_to_a_second_row() {
+        let now = Instant::now();
+        let mut t = Text::new();
+        let mut isl = Island::new(now);
+        let line_h = (11.0f32 * (96.0 / 72.0) * 1.35).round();
+        isl.line.label.set("Short line");
+        isl.fit_pill(&mut t, 1.0, 11.0, 500.0, now, false);
+        assert_eq!((isl.line.label.lines(), isl.pill_h), (1, pill_height(11.0)));
+        isl.line.label.set("Pretty girls that you gon' remember, know that you could never, nothing ever trigger me");
+        isl.fit_pill(&mut t, 1.0, 11.0, 500.0, now, false);
+        assert_eq!((isl.line.label.lines(), isl.pill_h), (2, pill_height(11.0) + line_h));
+        assert!(isl.pill_w <= 500.0, "wraps instead of growing past the max width");
+
+        // Mantra (JENNIE) at the user's 800 px max width, 10 pt: fits one row but is past half the max, so two balanced rows.
+        isl.line.label.set("Pretty girls packed in a Defender, know I'ma defend her, never let her catch no stray");
+        isl.fit_pill(&mut t, 1.0, 10.0, 800.0, now, false);
+        assert_eq!(isl.line.label.lines(), 2);
+        assert!(isl.pill_w < 400.0 + 40.0, "balanced rows keep the pill near half the max: {}", isl.pill_w);
+        assert!(!isl.line.label.truncated());
+        // Uneven word breaks (screenshot: "…through your e…") still fit two rows in full.
+        isl.line.label.set("'Cause I love watching Christmas through your eyes");
+        isl.fit_pill(&mut t, 1.0, 10.0, 800.0, now, false);
+        assert_eq!(isl.line.label.lines(), 2);
+        assert!(!isl.line.label.truncated());
+        // Too long for two rows even at the max width: more rows, never cut off.
+        isl.line.label.set(&"never let her catch no stray ".repeat(8));
+        isl.fit_pill(&mut t, 1.0, 10.0, 400.0, now, false);
+        assert!(isl.line.label.lines() > 2);
+        assert!(!isl.line.label.truncated());
+        assert_eq!(isl.pill_h, pill_height(10.0) + (isl.line.label.lines() - 1) as f32 * (10.0f32 * (96.0 / 72.0) * 1.35).round());
+        // With the next row on, a long next line doesn't widen it back.
+        isl.line.label.set("Pretty girls packed in a Defender, know I'ma defend her, never let her catch no stray");
+        isl.rows = 2;
+        isl.line_next.label.set("This that pretty girl mantra, she's that stunna, make you wanna swing both ways");
+        isl.fit_pill(&mut t, 1.0, 10.0, 800.0, now, false);
+        assert!(isl.pill_w < 400.0 + 40.0, "the next row stays within the wrapped width: {}", isl.pill_w);
+        isl.rows = 1;
+        // A line under half the max stays one row.
+        isl.line.label.set("Pretty girls don't do drama");
+        isl.fit_pill(&mut t, 1.0, 10.0, 800.0, now, false);
+        assert_eq!((isl.line.label.lines(), isl.pill_h), (1, pill_height(10.0)));
+    }
+
+    #[test]
+    fn two_row_pill_drops_the_next_row_for_the_title_and_the_last_line() {
+        let mut isl = Island::new(Instant::now());
+        isl.rows = 2;
+        isl.title_text = "Mantra · JENNIE".into();
+        isl.line.label.set("Pretty girls don't do drama");
+        isl.line_next.label.set("This that pretty girl mantra");
+        assert!(isl.shows_next_row());
+        isl.line_next.label.set(" ");
+        assert!(!isl.shows_next_row(), "last line: nothing after it");
+        isl.line_next.label.set("This that pretty girl mantra");
+        isl.line.label.set("Mantra · JENNIE");
+        assert!(!isl.shows_next_row(), "title between lines");
+        isl.rows = 1;
+        isl.line.label.set("Pretty girls don't do drama");
+        assert!(!isl.shows_next_row());
+    }
+
+    #[test]
     fn multi_row_pill_resizes_on_the_edge_it_grows_from() {
         let side = side_row_height(11.0);
         assert_eq!(pill_height_rows(11.0, 1), pill_height(11.0));
-        assert_eq!(pill_height_rows(11.0, 3), pill_height(11.0) + 2.0 * side);
-        assert_eq!(pill_height_rows(11.0, 9), pill_height_rows(11.0, 3), "three rows at most");
+        assert_eq!(pill_height_rows(11.0, 2), pill_height(11.0) + side);
+        assert_eq!(pill_height_rows(11.0, 9), pill_height_rows(11.0, 2), "two rows at most");
 
         let now = Instant::now();
         let mut isl = Island::new(now);
         isl.pill_w = 300.0;
-        isl.pill_h = pill_height_rows(11.0, 3);
+        isl.pill_h = pill_height_rows(11.0, 2);
         let win = (850, 310);
         let edge = |isl: &Island, up: bool, y: f32| isl.on_resize_edge(win, 1.0, 425.0, up, (425.0, y));
         let (_, y, _, h) = isl.compact_rect(win, 1.0, 425.0, false);
@@ -1342,16 +1436,19 @@ mod tests {
     }
 
     #[test]
-    fn expanded_shape_grows_away_from_the_aligned_pill_edge_and_menu_rows_hit() {
+    fn shapes_grow_away_from_the_aligned_pill_edge_and_menu_rows_hit() {
         let now = Instant::now();
         let mut isl = Island::new(now);
         let win = (850, 310);
-        let (cx, pw) = (425.0, isl.pill_w);
-        for (align, expect_x) in [(0.0, cx - pw / 2.0), (0.5, cx - EXPANDED_W / 2.0), (1.0, cx + pw / 2.0 - EXPANDED_W)] {
+        let ax = 425.0;
+        for (align, card_x) in [(0.0, ax), (0.5, ax - EXPANDED_W / 2.0), (1.0, ax - EXPANDED_W)] {
             isl.align = align;
-            assert_eq!(isl.expanded_origin(win, 1.0, cx, false).0, expect_x.round(), "align {align}");
-            // The compact pill itself never moves with alignment.
-            assert_eq!(isl.compact_rect(win, 1.0, cx, false).0, (cx - pw / 2.0).round());
+            assert_eq!(isl.expanded_origin(win, 1.0, ax, false).0, card_x.round(), "align {align}");
+            // A wider lyric line only grows the pill away from its fixed edge.
+            for pw in [PILL_MIN_W, 400.0] {
+                isl.pill_w = pw;
+                assert_eq!(isl.compact_rect(win, 1.0, ax, false).0, (ax - pw * align).round(), "align {align} w {pw}");
+            }
         }
 
         isl.open_menu(now);

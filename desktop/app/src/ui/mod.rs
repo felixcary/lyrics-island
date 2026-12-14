@@ -30,7 +30,7 @@ use crate::model::{
     self, Command, Line, Lyrics, PlayerChoice, PlayerState, Status, Theme, UiAction, UiConfig, WindowKind,
 };
 use cursor::{Cursors, Pointer};
-use island::{Bars, Hit, Island, MenuItem, EXPANDED_H, EXPANDED_W, MAX_ROWS, MENU, PILL_MIN_W};
+use island::{Bars, Hit, Island, MenuItem, EXPANDED_H, EXPANDED_W, MAX_ROWS, MENU};
 use settings::Settings;
 use text::Text;
 
@@ -43,6 +43,8 @@ const DRAG_PX: f64 = 7.0;
 const KEY_SEEK_MS: u64 = 5000;
 /// Headroom around `EXPANDED_H` inside the fixed island canvas so spring settle never clips.
 const CANVAS_PAD_H: f32 = 24.0;
+/// Logical px kept between the island and any screen edge it is pushed against.
+const EDGE_MARGIN: f64 = 10.0;
 
 pub struct Ui {
     cfg: UiConfig,
@@ -189,6 +191,13 @@ impl Ui {
         }
     }
 
+    pub fn set_update(&mut self, version: &str) {
+        self.settings.update = Some(version.to_owned());
+        if let Some(s) = self.set_s.as_mut() {
+            s.redraw();
+        }
+    }
+
     pub fn apply_config(&mut self, cfg: &UiConfig) {
         if self.cfg == *cfg {
             return;
@@ -216,6 +225,16 @@ impl Ui {
         if let Some(s) = self.set_s.as_mut() {
             s.redraw();
         }
+    }
+
+    /// Moves the shown position to `ms` now, so the bar and lyrics don't snap back while the player catches up.
+    fn seek(&mut self, ms: u64) -> UiAction {
+        if let Some(p) = self.player.as_mut() {
+            p.position_ms = ms;
+            p.at = Instant::now();
+            self.isl_s.redraw();
+        }
+        UiAction::Player(Command::Seek(ms))
     }
 
     pub fn set_player(&mut self, state: Option<PlayerState>) {
@@ -390,7 +409,7 @@ impl Ui {
                             self.isl.pressed = None;
                             if let Some(len) = self.player.as_ref().map(|p| p.track.length_ms).filter(|&l| l > 0) {
                                 let ms = (frac as f64 * len as f64).round() as u64;
-                                out.push(UiAction::Player(Command::Seek(ms.min(len))));
+                                out.push(self.seek(ms.min(len)));
                             }
                             self.isl_s.redraw();
                             return out;
@@ -544,7 +563,7 @@ impl Ui {
             self.refresh_lines(pos as i64 + self.cfg.offset_ms, now);
         }
         // Not `||`: every row must step.
-        if self.isl.line.step(now) | self.isl.line_prev.step(now) | self.isl.line_next.step(now) {
+        if self.isl.line.step(now) | self.isl.line_next.step(now) {
             self.fit_pill(now, true);
         }
         self.isl.cur.step(now);
@@ -618,6 +637,9 @@ impl Ui {
         self.line_key = Some((idx, active));
 
         let fb = self.fallback.as_str();
+        if self.isl.title_text != fb {
+            self.isl.title_text = fb.to_owned();
+        }
         let line = idx.map(|i| lines[i].text.as_str());
         let compact = if active { line.unwrap_or(fb) } else { fb };
         let cur = if active { compact } else { line.filter(|s| !s.is_empty()).unwrap_or(fb) };
@@ -631,14 +653,10 @@ impl Ui {
         }
         .map_or("", |l| l.text.as_str());
 
-        let compact_prev = compact_prev(lines, idx, active);
-
         let animate = self.isl_s.shown && self.isl_s.want;
         let compact_anim = animate && !self.isl.expanded;
         // Not `||`: every row must be set.
-        let applied = self.isl.line.set(compact, compact_anim, now)
-            | self.isl.line_prev.set(compact_prev, compact_anim, now)
-            | self.isl.line_next.set(next, compact_anim, now);
+        let applied = self.isl.line.set(compact, compact_anim, now) | self.isl.line_next.set(next, compact_anim, now);
         self.isl.cur.set(cur, animate && self.isl.expanded, now);
         self.isl.prev.set(prev);
         self.isl.next.set(next);
@@ -802,8 +820,8 @@ impl Ui {
     fn activate_hit(&mut self, el: &ActiveEventLoop, hit: Hit, now: Instant) -> Option<UiAction> {
         match hit {
             Hit::Button(cmd) => Some(UiAction::Player(cmd)),
-            Hit::PrevLine => self.prev_line_target_ms().map(|ms| UiAction::Player(Command::Seek(ms))),
-            Hit::NextLine => self.next_line_target_ms().map(|ms| UiAction::Player(Command::Seek(ms))),
+            Hit::PrevLine => self.prev_line_target_ms().map(|ms| self.seek(ms)),
+            Hit::NextLine => self.next_line_target_ms().map(|ms| self.seek(ms)),
             Hit::Progress => None,
             Hit::Menu(item) => self.activate_menu(el, item, now),
         }
@@ -855,13 +873,13 @@ impl Ui {
             },
             Key::Named(NamedKey::ArrowLeft) => {
                 let pos = self.player.as_ref()?.position_now();
-                Some(UiAction::Player(Command::Seek(pos.saturating_sub(KEY_SEEK_MS))))
+                Some(self.seek(pos.saturating_sub(KEY_SEEK_MS)))
             }
             Key::Named(NamedKey::ArrowRight) => {
                 let p = self.player.as_ref()?;
                 let pos = p.position_now() + KEY_SEEK_MS;
                 let clamped = if p.track.length_ms > 0 { pos.min(p.track.length_ms) } else { pos };
-                Some(UiAction::Player(Command::Seek(clamped)))
+                Some(self.seek(clamped))
             }
             _ => None,
         }
@@ -925,7 +943,18 @@ impl Ui {
         s.pos = p;
         if kind == WindowKind::Island {
             (self.primary, self.mons) = Mon::discover(event_loop);
-            let raw = (self.pill_anchor.0 + (p.0 - origin.0), self.pill_anchor.1 + (p.1 - origin.1));
+            // Follow the pill's visual rect: the screen under its center wins (straddling two screens),
+            // the pill is kept whole on it, then its fixed edge is re-picked from where its center landed.
+            let scale = self.isl_s.window.scale_factor();
+            let pw = (self.isl.pill_w as f64 * scale).round() as i32;
+            let ph = (self.isl.pill_h as f64 * scale).round() as i32;
+            let left = self.pill_anchor.0 - (pw as f32 * self.isl.align).round() as i32 + (p.0 - origin.0);
+            let top = self.pill_anchor.1 + (p.1 - origin.1);
+            let mon = monitor_at((left + pw / 2, top + ph / 2), &self.primary, &self.mons);
+            let m = (EDGE_MARGIN * mon.scale).round() as i32;
+            let left = left.clamp(mon.x + m, (mon.x + mon.w as i32 - m - pw).max(mon.x + m));
+            let top = top.clamp(mon.y + m, (mon.y + mon.h as i32 - m - ph).max(mon.y + m));
+            let raw = (left + (pw as f32 * third_align(left + pw / 2, &mon)).round() as i32, top);
             let next_anchor = resolve_pill_anchor(Some(raw), &self.primary, &self.mons, self.cfg.island_font_pt);
             self.pill_anchor = next_anchor;
             self.place_island_canvas(now);
@@ -1010,7 +1039,7 @@ impl Ui {
                     scale,
                     light,
                     font_pt: cfg.island_font_pt,
-                    center_x: *canvas_cx,
+                    anchor_x: *canvas_cx,
                     expand_up: *expand_up,
                     clock: now.duration_since(*start).as_secs_f32(),
                     playing: p.is_some_and(|p| p.status == Status::Playing),
@@ -1306,36 +1335,68 @@ impl Mon {
             .or_else(|| list.first().copied())
             .unwrap_or(Mon { x: 0, y: 0, w: 1920, h: 1080, scale: 1.0 });
         let list = if list.is_empty() { vec![primary] } else { list };
+        // Shell panels and fixed docks take the clicks over their strip, so the island must stay out of it.
+        #[cfg(target_os = "linux")]
+        let (primary, list) = {
+            let areas = present::work_areas();
+            (primary.within(&areas), list.into_iter().map(|m| m.within(&areas)).collect())
+        };
         (primary, list)
+    }
+
+    /// This monitor cut to the work area overlapping it most; unchanged when none overlaps.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn within(self, areas: &[[i32; 4]]) -> Mon {
+        areas
+            .iter()
+            .filter_map(|&[ax, ay, aw, ah]| {
+                let (l, t) = (self.x.max(ax), self.y.max(ay));
+                let r = (self.x + self.w as i32).min(ax + aw);
+                let b = (self.y + self.h as i32).min(ay + ah);
+                (r > l && b > t).then(|| Mon { x: l, y: t, w: (r - l) as u32, h: (b - t) as u32, scale: self.scale })
+            })
+            .max_by_key(|m| m.w as u64 * m.h as u64)
+            .unwrap_or(self)
     }
 }
 
+/// The monitor containing `pt`, else the one whose edge is nearest (a drag spilled past a screen,
+/// or onto a dock strip outside every work area).
 fn monitor_at(pt: (i32, i32), primary: &Mon, mons: &[Mon]) -> Mon {
     mons.iter()
         .copied()
-        .find(|m| pt.0 >= m.x && pt.0 < m.x + m.w as i32 && pt.1 >= m.y && pt.1 < m.y + m.h as i32)
-        .or_else(|| {
-            // Pick nearest monitor if point slightly spilled outside screen edges during WM drag.
-            mons.iter().copied().min_by_key(|m| {
-                let cx = m.x + m.w as i32 / 2;
-                let cy = m.y + m.h as i32 / 2;
-                (pt.0 as i64 - cx as i64).pow(2) + (pt.1 as i64 - cy as i64).pow(2)
-            })
+        .min_by_key(|m| {
+            let dx = (m.x - pt.0).max(pt.0 - (m.x + m.w as i32 - 1)).max(0) as i64;
+            let dy = (m.y - pt.1).max(pt.1 - (m.y + m.h as i32 - 1)).max(0) as i64;
+            dx * dx + dy * dy
         })
         .unwrap_or(*primary)
 }
 
-/// Clamps or defaults the stationary compact-pill `(center_x, pill_top_y)` inside its monitor.
+/// Clamps or defaults the stationary compact-pill `(anchor_x, pill_top_y)` inside its monitor.
+/// `anchor_x` is the pill's left edge, center or right edge per `third_align`.
 fn resolve_pill_anchor(pos: Option<(i32, i32)>, primary: &Mon, mons: &[Mon], font_pt: f32) -> (i32, i32) {
     let Some(raw) = pos else {
-        return (primary.x + primary.w as i32 / 2, primary.y + (8.0 * primary.scale).round() as i32);
+        return (primary.x + primary.w as i32 / 2, primary.y + (EDGE_MARGIN * primary.scale).round() as i32);
     };
     let mon = monitor_at(raw, primary, mons);
-    let min_half = ((PILL_MIN_W as f64 * 0.5 + 6.0) * mon.scale).round() as i32;
+    let m = (EDGE_MARGIN * mon.scale).round() as i32;
     let ph = (island::pill_height(font_pt) as f64 * mon.scale).round() as i32;
-    let cx = raw.0.clamp(mon.x + min_half, (mon.x + mon.w as i32 - min_half).max(mon.x + min_half));
-    let top = raw.1.clamp(mon.y + 2, (mon.y + mon.h as i32 - ph - 2).max(mon.y + 2));
-    (cx, top)
+    let ax = raw.0.clamp(mon.x + m, (mon.x + mon.w as i32 - m).max(mon.x + m));
+    let top = raw.1.clamp(mon.y + m, (mon.y + mon.h as i32 - ph - m).max(mon.y + m));
+    (ax, top)
+}
+
+/// Pill in the left/right third of its monitor keeps that edge fixed and grows away from it; else it grows both ways.
+fn third_align(x: i32, mon: &Mon) -> f32 {
+    let frac = (x - mon.x) as f32 / mon.w.max(1) as f32;
+    if frac < 1.0 / 3.0 {
+        0.0
+    } else if frac > 2.0 / 3.0 {
+        1.0
+    } else {
+        0.5
+    }
 }
 
 /// Computes the fixed `(canvas_size, window_pos, canvas_center_x, expand_up)` for the island window.
@@ -1356,8 +1417,11 @@ fn island_canvas_geometry(
         .min(mon.h.max(200));
     let ph = (island::pill_height(cfg.island_font_pt) as f64 * scale).round() as i32;
 
-    let win_x = (anchor.0 - cw as i32 / 2)
-        .clamp(mon.x, (mon.x + mon.w as i32 - cw as i32).max(mon.x));
+    // Canvas extends away from the fixed edge; shapes clamp to it, so insetting it keeps them off the screen edges.
+    let align = third_align(anchor.0, &mon);
+    let m = (EDGE_MARGIN * scale).round() as i32;
+    let win_x = (anchor.0 - (cw as f32 * align).round() as i32)
+        .clamp(mon.x + m, (mon.x + mon.w as i32 - cw as i32 - m).max(mon.x + m));
     let expand_up = anchor.1 + ch as i32 > mon.y + mon.h as i32;
     let win_y = if expand_up {
         (anchor.1 + ph - ch as i32).max(mon.y)
@@ -1365,15 +1429,6 @@ fn island_canvas_geometry(
         anchor.1
     };
     let canvas_cx = (anchor.0 - win_x) as f32;
-    // Pill in the left/right third of its monitor: the card grows away from that screen edge.
-    let frac = (anchor.0 - mon.x) as f32 / mon.w.max(1) as f32;
-    let align = if frac < 1.0 / 3.0 {
-        0.0
-    } else if frac > 2.0 / 3.0 {
-        1.0
-    } else {
-        0.5
-    };
     ((cw, ch), (win_x, win_y), canvas_cx, expand_up, align)
 }
 
@@ -1450,16 +1505,6 @@ fn pick(lines: &[Line], t: i64) -> (Option<usize>, bool) {
         (None, None) => 8000,
     };
     (Some(i), !cur.text.is_empty() && t < start + max)
-}
-
-/// The compact pill's previous row for `pick`'s result: in a gap between lines (the center row shows the title)
-/// it keeps the line just sung.
-fn compact_prev(lines: &[Line], idx: Option<usize>, active: bool) -> &str {
-    match idx {
-        Some(i) if active => i.checked_sub(1).map_or("", |j| lines[j].text.as_str()),
-        Some(i) => lines[i].text.as_str(),
-        None => "",
-    }
 }
 
 fn sung(line: &Line, t: i64) -> (Range<usize>, f32) {
@@ -1591,20 +1636,6 @@ mod tests {
     }
 
     #[test]
-    fn compact_previous_row_keeps_the_line_just_sung_in_a_gap() {
-        let lines = [line(1000, Some(3000), "a"), line(5000, Some(6000), "b"), line(20000, None, "c")];
-        let prev = |t| {
-            let (idx, active) = pick(&lines, t);
-            compact_prev(&lines, idx, active)
-        };
-        assert_eq!(prev(500), "", "before the first line");
-        assert_eq!(prev(2000), "", "first line has no previous");
-        assert_eq!(prev(5500), "a", "singing b");
-        assert_eq!(prev(7000), "b", "gap after b: the title takes the center, b moves up");
-        assert_eq!(prev(21000), "b", "singing c");
-    }
-
-    #[test]
     fn bottom_screen_anchor_expands_upward_without_moving_pill() {
         let mon = Mon { x: 0, y: 0, w: 1366, h: 768, scale: 1.0 };
         let cfg = UiConfig::default();
@@ -1620,6 +1651,49 @@ mod tests {
         assert_eq!(pos.1 + coy as i32, anchor.1);
         assert_eq!(pos.0 + (cox + cw / 2.0).round() as i32, anchor.0);
         assert_eq!(ch as i32, island::pill_height(cfg.island_font_pt) as i32);
+    }
+
+    #[test]
+    fn island_pushed_into_corners_keeps_edge_margin_and_grows_inward() {
+        let mon = Mon { x: 0, y: 0, w: 1366, h: 768, scale: 1.0 };
+        let cfg = UiConfig::default();
+        let rect = |raw, pill_w| {
+            let a = resolve_pill_anchor(Some(raw), &mon, &[mon], cfg.island_font_pt);
+            let (size, pos, cx, up, align) = island_canvas_geometry(a, &cfg, &mon, &[mon], 1.0);
+            let mut isl = Island::new(Instant::now());
+            (isl.align, isl.pill_w) = (align, pill_w);
+            let (x, y, w, h) = isl.compact_rect(size, 1.0, cx, up);
+            (pos.0 + x as i32, pos.1 + y as i32, pos.0 + (x + w) as i32, pos.1 + (y + h) as i32)
+        };
+        for pill_w in [island::PILL_MIN_W, 500.0] {
+            let (l, t, r, _) = rect((-50, -50), pill_w);
+            assert_eq!((l, t, r), (10, 10, 10 + pill_w as i32), "top-left corner, w {pill_w}");
+            let (l, _, r, b) = rect((5000, 5000), pill_w);
+            assert_eq!((l, r, b), (1356 - pill_w as i32, 1366 - 10, 768 - 10), "bottom-right corner, w {pill_w}");
+        }
+        assert_eq!(resolve_pill_anchor(None, &mon, &[mon], cfg.island_font_pt), (683, 10), "reset: top center");
+    }
+
+    #[test]
+    fn monitors_shrink_to_their_work_area() {
+        // Mutter's _GTK_WORKAREAS on a laptop (32px top bar, fixed 68px dock) beside a bare external screen.
+        let areas = [[1366, 0, 1366, 768], [0, 32, 1366, 668]];
+        let laptop = Mon { x: 0, y: 0, w: 1366, h: 768, scale: 1.0 }.within(&areas);
+        assert_eq!((laptop.x, laptop.y, laptop.w, laptop.h), (0, 32, 1366, 668));
+        let ext = Mon { x: 1366, y: 0, w: 1366, h: 768, scale: 1.0 }.within(&areas);
+        assert_eq!((ext.x, ext.y, ext.w, ext.h), (1366, 0, 1366, 768));
+        // Single screen-wide EWMH rect still clips each monitor; no work area keeps the monitor.
+        let ewmh = Mon { x: 1366, y: 0, w: 1366, h: 768, scale: 1.0 }.within(&[[0, 32, 2732, 668]]);
+        assert_eq!((ewmh.y, ewmh.h), (32, 668));
+        assert_eq!(Mon { x: 0, y: 0, w: 10, h: 10, scale: 1.0 }.within(&[]).h, 10);
+        // On the laptop's dock strip near the seam: the laptop's edge (21px) beats the external screen's (27px),
+        // although the external screen's center is the nearer one... and vice versa just past the seam.
+        assert_eq!(monitor_at((1339, 720), &laptop, &[laptop, ext]).x, 0);
+        assert_eq!(monitor_at((1360, 740), &laptop, &[laptop, ext]).x, 1366);
+        // Dropped onto the dock strip, the pill lands 10px above it.
+        let cfg = UiConfig::default();
+        let (_, top) = resolve_pill_anchor(Some((1339, 720)), &laptop, &[laptop], cfg.island_font_pt);
+        assert_eq!(top + island::pill_height(cfg.island_font_pt) as i32, 700 - 10);
     }
 
     #[test]

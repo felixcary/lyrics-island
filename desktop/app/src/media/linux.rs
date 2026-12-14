@@ -21,6 +21,10 @@ const IFACE: &str = "org.mpris.MediaPlayer2.Player";
 /// Some players (LiMusic) refresh Position only every few seconds; backward jumps smaller than this during polls are stale data.
 /// Real backward seeks arrive via the `Seeked` signal and bypass this filter.
 const STALE_MS: f64 = 5000.0;
+/// After a seek we sent, players (LiMusic: ~0.9 s, no Seeked signal) keep reporting the old Position for a while;
+/// until a report lands within `SEEK_MATCH_MS` of the target or a Seeked arrives, the target wins for this long.
+const SEEK_HOLD: Duration = Duration::from_secs(3);
+const SEEK_MATCH_MS: f64 = 1500.0;
 const RESYNC_PLAYING: Duration = Duration::from_millis(1000);
 const RESYNC_IDLE: Duration = Duration::from_millis(2500);
 
@@ -53,6 +57,8 @@ pub(super) fn run(
     let mut active: Option<ActiveMeta> = None;
     // Players that ever reported a non-zero Position; others report a constant 0 we must not trust.
     let mut position_works = HashSet::new();
+    // When we last sent a seek the player hasn't confirmed yet.
+    let mut seek_sent: Option<Instant> = None;
     let mut lookup = Lookup::default();
 
     loop {
@@ -63,7 +69,7 @@ pub(super) fn run(
                 .ok();
         }
         let state = match conn.as_ref().map(|c| {
-            poll(c, &mut active, preferred.as_deref(), &allow, &mut position_works, &mut lookup, &mut emit)
+            poll(c, &mut active, preferred.as_deref(), &allow, &mut position_works, &mut lookup, &mut seek_sent, &mut emit)
         }) {
             Some(Ok(s)) => s,
             Some(Err(_)) => {
@@ -79,10 +85,10 @@ pub(super) fn run(
         let timeout = if playing { RESYNC_PLAYING } else { RESYNC_IDLE };
         let Some(msg) = wait(&rx, timeout) else { return };
         let Some(msg) = msg else { continue };
-        handle_msg(msg, &conn, &active, &mut preferred, &mut allow, &mut emit);
+        handle_msg(msg, &conn, &active, &mut preferred, &mut allow, &mut seek_sent, &mut emit);
         // Drain any burst of queued signals before polling once.
         while let Ok(extra) = rx.try_recv() {
-            handle_msg(extra, &conn, &active, &mut preferred, &mut allow, &mut emit);
+            handle_msg(extra, &conn, &active, &mut preferred, &mut allow, &mut seek_sent, &mut emit);
         }
     }
 }
@@ -93,6 +99,7 @@ fn handle_msg(
     active: &Option<ActiveMeta>,
     preferred: &mut Option<String>,
     allow: &mut Vec<PlayerEntry>,
+    seek_sent: &mut Option<Instant>,
     emit: &mut Emitter,
 ) {
     match msg {
@@ -101,14 +108,40 @@ fn handle_msg(
         Msg::Allow(list) => *allow = list,
         Msg::Seeked { sender, pos_ms } => {
             if active.as_ref().and_then(|a| a.owner.as_deref()) == Some(sender.as_str()) {
+                *seek_sent = None;
                 emit.push_seek(pos_ms);
             }
         }
         Msg::Cmd(cmd) => {
             if let (Some(c), Some(a)) = (conn, active) {
+                if matches!(cmd, Command::Seek(_)) {
+                    *seek_sent = Some(Instant::now());
+                }
                 send_command(c, a, cmd, emit);
             }
         }
+    }
+}
+
+/// Position to trust from a poll: `reported` by the player vs `continued` from our last state (same track).
+/// Ignores stale small backward steps, and while our own seek is unconfirmed, reports far from its target.
+fn reconcile(reported: Option<u64>, continued: Option<u64>, playing: bool, seek_sent: &mut Option<Instant>) -> u64 {
+    if seek_sent.is_some_and(|at| at.elapsed() >= SEEK_HOLD) || continued.is_none() {
+        *seek_sent = None;
+    }
+    match (reported, continued) {
+        (Some(r), Some(c)) if seek_sent.is_some() => {
+            if (r as f64 - c as f64).abs() <= SEEK_MATCH_MS {
+                *seek_sent = None;
+                r
+            } else {
+                c
+            }
+        }
+        (Some(r), Some(c)) if playing && (r as f64) < c as f64 && (r as f64) > c as f64 - STALE_MS => c,
+        (Some(r), _) => r,
+        (None, Some(c)) => c,
+        (None, None) => 0,
     }
 }
 
@@ -211,6 +244,7 @@ fn poll(
     allow: &[PlayerEntry],
     position_works: &mut HashSet<String>,
     lookup: &mut Lookup,
+    seek_sent: &mut Option<Instant>,
     emit: &mut Emitter,
 ) -> zbus::Result<Option<PlayerState>> {
     let names: Vec<String> = conn
@@ -301,16 +335,7 @@ fn poll(
         // Players can briefly report the previous track's position past the new track's end.
         position_works.contains(&state.track.player) && (state.track.length_ms == 0 || ms <= state.track.length_ms + 2000)
     });
-    state.position_ms = match (reported, continued) {
-        (Some(r), Some(c))
-            if state.status == Status::Playing && (r as f64) < c as f64 && (r as f64) > c as f64 - STALE_MS =>
-        {
-            c
-        }
-        (Some(r), _) => r,
-        (None, Some(c)) => c,
-        (None, None) => 0,
-    };
+    state.position_ms = reconcile(reported, continued, state.status == Status::Playing, seek_sent);
     Ok(Some(state))
 }
 
@@ -512,6 +537,28 @@ mod x11 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seek_target_holds_until_player_catches_up() {
+        // Measured on LiMusic: +30 s SetPosition, Position stays at the old 72.8 s for ~0.9 s, then 103.3 s.
+        let mut sent = Some(Instant::now());
+        assert_eq!(reconcile(Some(72_827), Some(102_900), true, &mut sent), 102_900, "stale old position ignored");
+        assert!(sent.is_some());
+        assert_eq!(reconcile(Some(103_327), Some(103_700), true, &mut sent), 103_327, "caught up: player wins again");
+        assert!(sent.is_none());
+        // Backward seek (line click): the old, later position is ignored too.
+        let mut sent = Some(Instant::now());
+        assert_eq!(reconcile(Some(90_000), Some(40_000), true, &mut sent), 40_000);
+        // A player that never confirms: after the hold, its report wins.
+        let mut sent = Some(Instant::now() - SEEK_HOLD);
+        assert_eq!(reconcile(Some(90_000), Some(40_000), true, &mut sent), 90_000);
+        // Track change ends the hold; without a pending seek the stale-step filter still applies.
+        let mut sent = Some(Instant::now());
+        assert_eq!(reconcile(Some(5_000), None, true, &mut sent), 5_000);
+        assert!(sent.is_none());
+        assert_eq!(reconcile(Some(9_000), Some(10_000), true, &mut None), 10_000, "small stale step back");
+        assert_eq!(reconcile(Some(2_000), Some(10_000), true, &mut None), 2_000, "real backward jump");
+    }
 
     #[test]
     fn formats_bus_names() {

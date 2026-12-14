@@ -66,6 +66,16 @@ const POS_RESET_STATUS: &str = "Status: Window positions reset to defaults";
 const PLAYERS_INTRO: &str = "Lyrics show for the apps and websites switched on. Higher in the list wins when several play.";
 const PLAYER_PLACEHOLDER: &str = "App name, e.g. VLC";
 const PLAYER_HINT_SUB: &str = "Running now, not followed";
+/// About rows: (title, subtitle, subtitle line budget).
+const ABOUT_ROWS: [(&str, &str, usize); 3] = [
+    ("Lyrics Island", concat!("Version ", env!("CARGO_PKG_VERSION")), 1),
+    ("Created by yoelngl", "github.com/yoelngl/lyrics-island · MIT License", 1),
+    (
+        "Lyrics provided by",
+        "LRCLIB, Lyrics+, BetterLyrics, LiMusic, lrc.red, Kugou, NetEase Cloud Music, QQ Music, LastWave and lrc mux",
+        2,
+    ),
+];
 
 fn lrc_placeholder() -> &'static str {
     if cfg!(windows) {
@@ -221,6 +231,7 @@ enum ControlId {
     CompactFontDec,
     CompactFontInc,
     ResetPositions,
+    OpenUpdate,
     OffsetReset,
     OffsetM250,
     OffsetM50,
@@ -338,6 +349,10 @@ struct Layout {
     hotkeys_card: RectL,
     hotkey_rows: [(f32, f32); 6],
     restore_row_y: f32,
+
+    sec_about_y: f32,
+    about_card: RectL,
+    about_rows: [(f32, f32); 3],
 }
 
 impl Layout {
@@ -372,6 +387,8 @@ pub struct Settings {
     positions_status: Option<String>,
     media_status: Option<String>,
     hotkey_status: Option<String>,
+    /// Newer released version found by the update check.
+    pub update: Option<String>,
 
     labels: LabelPool,
 }
@@ -397,6 +414,7 @@ impl Settings {
             positions_status: None,
             media_status: None,
             hotkey_status: None,
+            update: None,
             labels: LabelPool::new(),
         }
     }
@@ -567,6 +585,7 @@ impl Settings {
         self.render_players(pm, t, &pal, &layout, scale, dy, body_clip, mask_ref);
         self.render_lrc_dirs(pm, t, &pal, &layout, scale, dy, body_clip, mask_ref);
         self.render_hotkeys(pm, t, &pal, &layout, scale, dy, body_clip, mask_ref);
+        self.render_about(pm, t, &pal, &layout, scale, dy, body_clip, mask_ref);
 
         // Scrollbar thumb on the right edge when content exceeds the body viewport.
         let body_h = (win_h - HEADER_H).max(1.0);
@@ -842,6 +861,7 @@ impl Settings {
                 self.ensure_focused_visible(&layout, win_h);
                 (vec![UiAction::ResetPositions], false, true)
             }
+            ControlId::OpenUpdate => (vec![UiAction::OpenUpdatePage], false, false),
             ControlId::OffsetReset => {
                 if self.cfg.ui.offset_ms != 0 {
                     self.cfg.ui.offset_ms = 0;
@@ -1512,6 +1532,31 @@ impl Settings {
         y += 54.0 + restore_extra;
         let hotkeys_card = RectL::new(pad_x, hotkeys_card_y, card_w, y - hotkeys_card_y);
 
+        // 6. About
+        y += SECTION_GAP;
+        let sec_about_y = y;
+        y += SECTION_HEAD_H;
+        let about_card_y = y;
+        let mut about_rows = [(0.0, 0.0); 3];
+        for (i, (slot, (_, _, lines))) in about_rows.iter_mut().zip(ABOUT_ROWS).enumerate() {
+            let mut rh = 10.0 + ROW_TITLE.line + 2.0 + ROW_SUB.line * lines as f32 + 10.0;
+            if i == 0 && self.update.is_some() {
+                let (bx, by, bw) = if narrow { (inner_x, y + rh, inner_w) } else { (inner_x + inner_w - 168.0, y + 12.0, 168.0) };
+                controls.push(ControlBox {
+                    id: ControlId::OpenUpdate,
+                    in_header: false,
+                    vis: RectL::new(bx, by, bw, 36.0),
+                    hit: RectL::new(bx, by - 4.0, bw, 44.0),
+                });
+                if narrow {
+                    rh += 46.0;
+                }
+            }
+            *slot = (y, rh);
+            y += rh + 1.0;
+        }
+        let about_card = RectL::new(pad_x, about_card_y, card_w, y - about_card_y);
+
         let content_h = y + 24.0;
 
         Layout {
@@ -1562,6 +1607,9 @@ impl Settings {
             hotkeys_card,
             hotkey_rows,
             restore_row_y,
+            sec_about_y,
+            about_card,
+            about_rows,
         }
     }
 
@@ -2282,6 +2330,48 @@ impl Settings {
                 dy,
                 clip,
             );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_about(
+        &mut self,
+        pm: &mut Pixmap,
+        t: &mut Text,
+        pal: &Palette,
+        layout: &Layout,
+        scale: f32,
+        dy: f32,
+        clip: Clip,
+        mask: Option<&Mask>,
+    ) {
+        self.draw_section_heading(pm, t, pal, "About", layout.pad_x, layout.sec_about_y, layout.card_w, scale, dy, clip);
+        draw_card(pm, layout.about_card.scaled(scale, dy), scale, pal, mask);
+        let (x, w) = (layout.inner_x, layout.inner_w);
+        let btn = layout.find(ControlId::OpenUpdate).copied();
+        for (i, ((ry, rh), (title, sub, lines))) in layout.about_rows.into_iter().zip(ABOUT_ROWS).enumerate() {
+            // Text stops short of an inline Download button on the version row.
+            let tw = match &btn {
+                Some(_) if i == 0 && !layout.narrow => w - 180.0,
+                _ => w,
+            };
+            let update_sub = match (&self.update, i) {
+                (Some(v), 0) => Some(format!("{sub} · {v} available")),
+                _ => None,
+            };
+            self.draw_body_label(pm, t, title, ROW_TITLE, pal.text_primary, x, ry + 10.0, tw, 1, scale, dy, clip);
+            let sy = ry + 12.0 + ROW_TITLE.line;
+            let (sub, ink) = match &update_sub {
+                Some(s) => (s.as_str(), pal.success),
+                None => (sub, pal.text_secondary),
+            };
+            self.draw_body_label(pm, t, sub, ROW_SUB, ink, x, sy, tw, lines, scale, dy, clip);
+            if let (Some(cb), 0) = (&btn, i) {
+                self.draw_button(pm, t, pal, cb, "Download update", false, scale, dy, clip, mask);
+            }
+            if i + 1 < ABOUT_ROWS.len() {
+                draw_divider(pm, layout, ry + rh, scale, dy, pal, mask);
+            }
         }
     }
 
@@ -3138,6 +3228,7 @@ mod tests {
         let vlc = PlayerChoice { id: "org.mpris.MediaPlayer2.vlc".into(), name: "VLC media player".into(), followed: false };
         s.set_players(vec![vlc]);
         s.set_status_line("Spotify · Daft Punk - Digital Love");
+        s.update = Some("0.3.0".into());
         let mut t = Text::new();
         for (name, light) in [("dark", false), ("light", true)] {
             let h = HEADER_H + s.compute_layout(DEFAULT_W).content_h;
@@ -3413,6 +3504,13 @@ mod tests {
         let (actions, _, _) = click_control(&mut s, ControlId::ResetPositions, DEFAULT_W, DEFAULT_H);
         assert_eq!(actions, vec![UiAction::ResetPositions]);
         assert_eq!(s.positions_status.as_deref(), Some(POS_RESET_STATUS));
+
+        // Download update appears only once the update check found a newer release.
+        assert!(s.compute_layout(DEFAULT_W).find(ControlId::OpenUpdate).is_none());
+        s.update = Some("9.9.9".into());
+        let (actions, _, _) = click_control(&mut s, ControlId::OpenUpdate, DEFAULT_W, DEFAULT_H);
+        assert_eq!(actions, vec![UiAction::OpenUpdatePage]);
+        s.update = None;
 
         // Media source cycling and autostart toggle.
         let (actions, _, _) = click_control(&mut s, ControlId::MediaSource, DEFAULT_W, DEFAULT_H);

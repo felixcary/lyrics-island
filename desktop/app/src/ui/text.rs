@@ -91,6 +91,18 @@ impl Label {
     pub fn width(&self) -> f32 {
         self.buf.layout_runs().map(|r| r.line_w).fold(0.0, f32::max)
     }
+
+    /// Laid-out lines (at least 1).
+    pub fn lines(&self) -> usize {
+        self.buf.layout_runs().count().max(1)
+    }
+
+    /// Whether layout dropped or ellipsized part of the text.
+    #[cfg(test)]
+    pub fn truncated(&self) -> bool {
+        let shown = self.buf.layout_runs().flat_map(|r| r.glyphs.iter()).map(|g| g.end).max().unwrap_or(0);
+        shown < self.text.trim_end().len()
+    }
 }
 
 impl Text {
@@ -129,9 +141,25 @@ impl Text {
         clip: Clip,
         karaoke: Option<(Range<usize>, f32)>,
     ) {
+        self.draw_aligned(pm, label, pos, color, clip, karaoke, 0.0);
+    }
+
+    /// `draw` with each wrapped line placed `align` (0 left, 0.5 center, 1 right) within the label's widest line.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_aligned(
+        &mut self,
+        pm: &mut Pixmap,
+        label: &Label,
+        pos: (f32, f32),
+        color: Rgba,
+        clip: Clip,
+        karaoke: Option<(Range<usize>, f32)>,
+        align: f32,
+    ) {
         if color.3 <= 0.0 {
             return;
         }
+        let widest = label.width();
         let (x, y) = pos;
         let (pw, ph) = (pm.width() as i32, pm.height() as i32);
         let cx0 = clip.0.max(0.0);
@@ -147,7 +175,7 @@ impl Text {
                 let blank = |g: &&cosmic_text::LayoutGlyph| label.text[g.start..g.end].chars().all(char::is_whitespace);
                 run.glyphs.iter().take_while(blank).map(|g| g.w).sum()
             };
-            let x = x - lead;
+            let x = x - lead + (widest - run.line_w) * align;
             let cut = karaoke.as_ref().map(|(word, frac)| {
                 let (a, b) = run
                     .glyphs

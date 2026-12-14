@@ -193,6 +193,32 @@ pub fn parse_limusic(v: &Value) -> Option<Vec<Line>> {
     finalize(lines.collect())
 }
 
+/// LastWave and lrc mux: `lines: [{start, end, text, isBg?, words?: [{text, start, end?}]}]` in ms.
+/// Background-vocal lines are dropped; word texts get back the spaces the line text has between them.
+pub fn parse_ms_lines(v: &Value) -> Option<Vec<Line>> {
+    let lines = v["lines"].as_array()?.iter().filter(|l| l["isBg"] != true).filter_map(|l| {
+        let text = str_of(&l["text"]);
+        let mut rest = text;
+        let words = l["words"].as_array().into_iter().flatten().filter_map(|w| {
+            let mut word = Word {
+                start_ms: w["start"].as_u64()?,
+                end_ms: w["end"].as_u64().unwrap_or(NO_END),
+                text: str_of(&w["text"]).into(),
+            };
+            let core = word.text.trim();
+            if let Some(i) = rest.find(core) {
+                rest = &rest[i + core.len()..];
+                if rest.starts_with(char::is_whitespace) && !word.text.ends_with(char::is_whitespace) {
+                    word.text.push(' ');
+                }
+            }
+            Some(word)
+        });
+        Some(timed_line(l["start"].as_u64()?, l["end"].as_u64(), text, words.collect()))
+    });
+    finalize(lines.collect())
+}
+
 /// LyricsPlus (KPOE JSON). None when its song is more than 5 s off `dur`: its search strays onto other tracks.
 pub fn parse_kpoe(v: &Value, dur: u64) -> Option<Vec<Line>> {
     if let Some(theirs) = v["metadata"]["totalDuration"].as_str().and_then(ttml_time) {
@@ -419,6 +445,26 @@ fn finalize(mut out: Vec<Line>) -> Option<Vec<Line>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ms_lines_respace_words_and_drop_background_vocals() {
+        // LastWave words carry no spaces; lrc mux words keep theirs; a line-level answer has no words.
+        let v = serde_json::json!({ "lines": [
+            { "start": 1000, "end": 2000, "text": "And I can", "isBg": false, "words": [
+                { "text": "And", "start": 1000, "end": 1200 }, { "text": "I", "start": 1200 },
+                { "text": "can", "start": 1400, "end": 2000 } ] },
+            { "start": 1500, "end": 1900, "text": "(ooh)", "isBg": true },
+            { "start": 3000, "end": 4000, "text": "I've been", "words": [
+                { "text": "I've ", "start": 3000, "end": 3500 }, { "text": "been", "start": 3500, "end": 4000 } ] },
+            { "start": 5000, "end": 6000, "text": "Line only" } ] });
+        let lines = parse_ms_lines(&v).unwrap();
+        assert_eq!(lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["And I can", "I've been", "Line only"]);
+        // A missing word end is filled with the next word's start.
+        assert_eq!(lines[0].words, vec![w(1000, 1200, "And "), w(1200, 1400, "I "), w(1400, 2000, "can")]);
+        assert_eq!(lines[1].words, vec![w(3000, 3500, "I've "), w(3500, 4000, "been")]);
+        assert!(lines[2].words.is_empty());
+        assert_eq!((lines[2].start_ms, lines[2].end_ms), (5000, Some(6000)));
+    }
 
     fn w(start_ms: u64, end_ms: u64, text: &str) -> Word {
         Word { start_ms, end_ms, text: text.into() }

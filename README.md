@@ -167,6 +167,8 @@ Works with **any media player** the system knows about: MPRIS on Linux, the medi
   <a href="https://music.163.com"><kbd><img src="https://www.google.com/s2/favicons?domain=music.163.com&sz=64" alt="" width="16" valign="middle" /> Netease Cloud Music</kbd></a> &nbsp;
   <a href="https://y.qq.com"><kbd><img src="https://www.google.com/s2/favicons?domain=y.qq.com&sz=64" alt="" width="16" valign="middle" /> QQ Music</kbd></a> &nbsp;
   <a href="https://www.kugou.com"><kbd><img src="https://www.google.com/s2/favicons?domain=kugou.com&sz=64" alt="" width="16" valign="middle" /> KuGou</kbd></a> &nbsp;
+  <a href="https://clashgram.org"><kbd>LastWave</kbd></a> &nbsp;
+  <a href="https://lrcmux.dev"><kbd>lrc mux</kbd></a> &nbsp;
   <kbd>+ your own .lrc files</kbd>
 </p>
 
@@ -451,7 +453,7 @@ glib-compile-schemas schemas/
 | `schemas/` | Settings schema |
 | `desktop/` | Rust desktop app; see [`desktop/README.md`](desktop/README.md) |
 
-To publish a desktop release, bump `version` in `desktop/app/Cargo.toml` and push a matching tag (`git tag v0.2.1 && git push origin v0.2.1`); the `Desktop app` workflow builds every package above and attaches it to the GitHub release.
+To publish a desktop release, bump `version` in `desktop/app/Cargo.toml` and push a matching tag (`git tag v0.2.2 && git push origin v0.2.2`); the `Desktop app` workflow builds every package above and attaches it to the GitHub release.
 
 ## License
 

@@ -199,7 +199,7 @@ impl UiConfig {
         } else {
             11.0
         };
-        self.island_rows = self.island_rows.clamp(1, 3);
+        self.island_rows = self.island_rows.clamp(1, 2);
         self
     }
 }
@@ -212,6 +212,8 @@ pub enum UiAction {
     Moved(WindowKind, (i32, i32)),
     SetUiConfig(UiConfig),
     ResetPositions,
+    /// Open the release page of the newer version the update check found.
+    OpenUpdatePage,
     SetLrcDirs(Vec<PathBuf>),
     SetHotkeys(crate::config::Hotkeys),
     SetAutostart(bool),
