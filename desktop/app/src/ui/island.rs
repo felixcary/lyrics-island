@@ -1563,8 +1563,8 @@ mod tests {
         assert_eq!(isl.volume_pct(vmid), 50);
         assert_eq!(isl.volume_pct(VOLUME_TRACK_Y.0 - 10.0), 100, "top is full");
         // The column sits under the bars and above the progress bar; lyric lines stop before it.
-        assert!(VOLUME_TRACK_Y.0 > 46.0 + 10.0 && VOLUME_ICON_Y + 8.0 < 178.0);
-        assert!(CARD_PAD_X + LINES_W < VOLUME_X - 10.0);
+        const { assert!(VOLUME_TRACK_Y.0 > 46.0 + 10.0 && VOLUME_ICON_Y + 8.0 < 178.0) };
+        const { assert!(CARD_PAD_X + LINES_W < VOLUME_X - 10.0) };
         assert_eq!([Repeat::Off.next(), Repeat::All.next(), Repeat::One.next()], [Repeat::All, Repeat::One, Repeat::Off]);
     }
 

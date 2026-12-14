@@ -251,6 +251,7 @@ fn spawn_signal_listener(tx: Sender<Msg>) {
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn poll(
     conn: &Connection,
     active: &mut Option<ActiveMeta>,

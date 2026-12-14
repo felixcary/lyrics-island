@@ -499,5 +499,5 @@ pub fn work_areas() -> Vec<[i32; 4]> {
         .filter(|v| v.len() >= 4)
         .or_else(|| prop("_NET_WORKAREA").map(|v| v.into_iter().skip(desk * 4).take(4).collect()))
         .unwrap_or_default();
-    v.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect()
+    v.as_chunks::<4>().0.to_vec()
 }
