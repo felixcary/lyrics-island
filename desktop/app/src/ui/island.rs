@@ -84,6 +84,23 @@ pub fn compact_art_size(font_pt: f32) -> f32 {
     (pill_height(font_pt) - 12.0).max(20.0)
 }
 
+/// Most lines the compact pill shows: previous, current and next.
+pub const MAX_ROWS: u8 = 3;
+/// The previous and next lines of a multi-row pill are this much smaller than the current line.
+const SIDE_SCALE: f32 = 0.82;
+/// Logical px along the pill's growing edge that resize it instead of moving it.
+const RESIZE_BAND: f32 = 6.0;
+
+/// Logical height each previous/next row adds to the compact pill.
+pub fn side_row_height(font_pt: f32) -> f32 {
+    (font_pt * (96.0 / 72.0) * SIDE_SCALE * 1.35).round()
+}
+
+/// Logical height of the compact pill showing `rows` lines (1 = current, 2 = + next, 3 = + previous).
+pub fn pill_height_rows(font_pt: f32, rows: u8) -> f32 {
+    pill_height(font_pt) + f32::from(rows.clamp(1, MAX_ROWS) - 1) * side_row_height(font_pt)
+}
+
 /// Overall opacity of the glass fill: slightly see-through, still opaque enough that text keeps WCAG AA
 /// over any desktop (see the contrast test).
 const GLASS_A: f32 = 0.92;
@@ -358,9 +375,14 @@ pub struct Island {
     pub pressed: Option<Hit>,
     pub focus: Option<Hit>,
     pub left_at: Option<Instant>,
-    /// Logical width the compact pill wants for its current line.
+    /// Lines the compact pill shows (1..=MAX_ROWS); the Ui drops it to 1 while there are no lyrics.
+    pub rows: u8,
+    /// Compact rows around `line`: the previous line (3 rows) and the next line (2+ rows).
+    pub line_prev: Swap,
+    pub line_next: Swap,
+    /// Logical width the compact pill wants for its current lines.
     pub pill_w: f32,
-    /// Logical height of the compact pill for its current font size.
+    /// Logical height of the compact pill for its current font size and rows.
     pub pill_h: f32,
     /// Last laid-out logical `(x0, x1)` bounds of the progress bar track.
     track_x: (f32, f32),
@@ -397,6 +419,9 @@ impl Island {
             pressed: None,
             focus: None,
             left_at: None,
+            rows: 1,
+            line_prev: Swap::new(),
+            line_next: Swap::new(),
             pill_w: PILL_MIN_W,
             pill_h: PILL_H,
             track_x: DEFAULT_TRACK_X,
@@ -408,20 +433,32 @@ impl Island {
     pub fn transitioning(&self, now: Instant) -> bool {
         !(self.w.done(now) && self.h.done(now) && self.compact_a.done(now) && self.expanded_a.done(now))
             || self.line.animating()
+            || self.line_prev.animating()
+            || self.line_next.animating()
             || self.cur.animating()
     }
 
-    /// Measures the compact line at `font_pt` and eases or jumps the pill to fit it.
+    /// Measures the compact lines at `font_pt` and eases or jumps the pill to fit them.
     pub fn fit_pill(&mut self, t: &mut Text, scale: f32, font_pt: f32, max_w: f32, now: Instant, animate: bool) {
         let line_px = font_pt * (96.0 / 72.0);
         let line_h = (line_px * 1.35).round();
-        let ph = pill_height(font_pt);
         let art = compact_art_size(font_pt);
         let chrome = COMPACT_PAD_L + art + COMPACT_GAP + COMPACT_GAP + BARS_W + COMPACT_PAD_R;
         let max_w = max_w.max(PILL_MIN_W);
-        self.line.label.layout(t, style(line_px, line_h, 600), scale, (max_w - chrome).max(1.0) * scale, 1);
-        self.pill_w = (self.line.label.width() / scale + chrome).clamp(PILL_MIN_W, max_w).round();
-        self.pill_h = ph;
+        let text_w = (max_w - chrome).max(1.0) * scale;
+        self.line.label.layout(t, style(line_px, line_h, 600), scale, text_w, 1);
+        let side = style(line_px * SIDE_SCALE, side_row_height(font_pt), 500);
+        let mut widest = self.line.label.width();
+        if self.rows >= 2 {
+            self.line_next.label.layout(t, side, scale, text_w, 1);
+            widest = widest.max(self.line_next.label.width());
+        }
+        if self.rows >= 3 {
+            self.line_prev.label.layout(t, side, scale, text_w, 1);
+            widest = widest.max(self.line_prev.label.width());
+        }
+        self.pill_w = (widest / scale + chrome).clamp(PILL_MIN_W, max_w).round();
+        self.pill_h = pill_height_rows(font_pt, self.rows);
         if self.expanded {
             return;
         }
@@ -494,10 +531,12 @@ impl Island {
             return;
         }
         self.expanded = false;
-        if let Some(p) = self.line.pending.take() {
-            self.line.label.set(&p);
+        for row in [&mut self.line, &mut self.line_prev, &mut self.line_next] {
+            if let Some(p) = row.pending.take() {
+                row.label.set(&p);
+            }
+            row.t0 = None;
         }
-        self.line.t0 = None;
         self.hover = None;
         self.pressed = None;
         self.focus = None;
@@ -534,6 +573,19 @@ impl Island {
         let cw = (self.pill_w * scale).max(1.0);
         let ch = (self.pill_h * scale).max(1.0);
         (self.box_x(win_size.0 as f32, center_x, scale, cw), box_y(win_size.1 as f32, expand_up, ch), cw, ch)
+    }
+
+    /// Whether physical `(px, py)` is on the compact pill's growing edge (bottom, or top when it grows upward),
+    /// where a drag resizes the pill instead of moving it. Leaves the rounded ends out.
+    pub fn on_resize_edge(&self, win_size: (u32, u32), scale: f32, center_x: f32, expand_up: bool, p: (f32, f32)) -> bool {
+        if self.expanded {
+            return false;
+        }
+        let (x, y, w, h) = self.compact_rect(win_size, scale, center_x, expand_up);
+        let r = (h / 2.0).min(30.0 * scale);
+        let band = RESIZE_BAND * scale;
+        let top = if expand_up { y } else { y + h - band };
+        (x + r / 2.0..=x + w - r / 2.0).contains(&p.0) && (top..=top + band).contains(&p.1)
     }
 
     /// Expanded card origin `(eox, eoy)` in physical px.
@@ -746,11 +798,22 @@ impl Island {
 
         let line_px = c.font_pt * (96.0 / 72.0);
         let line_h = (line_px * 1.35).round();
+        let side_h = side_row_height(c.font_pt);
         let (la, dy) = self.line.look(c.now);
         let x = cox + (COMPACT_PAD_L + art + COMPACT_GAP) * s;
         let right = cox + cw - (COMPACT_PAD_R + BARS_W + COMPACT_GAP) * s;
-        let y = coy + (ch - line_h * s) / 2.0 + dy * s;
+        // Rows stack as one block centered in the pill: [previous,] current[, next].
+        let top = coy + (ch - (line_h + f32::from(self.rows - 1) * side_h) * s) / 2.0;
+        let cur_y = top + if self.rows >= 3 { side_h * s } else { 0.0 };
+        let y = cur_y + dy * s;
         let clip = (x, coy, right, coy + ch);
+        for (row, ry) in [(&self.line_prev, top, self.rows >= 3), (&self.line_next, cur_y + line_h * s, self.rows >= 2)]
+            .into_iter()
+            .filter_map(|(row, ry, on)| on.then_some((row, ry)))
+        {
+            let (ra, rdy) = row.look(c.now);
+            t.draw(pm, &row.label, (x, ry + rdy * s), pal.secondary.alpha(a * ra), clip, None);
+        }
         match &c.karaoke {
             Some((line, word, frac)) if self.line.settled() && self.line.label.text() == *line => {
                 t.draw(pm, &self.line.label, (x, y), pal.karaoke_base.alpha(a * la), clip, None);
@@ -1154,6 +1217,31 @@ mod tests {
         isl.collapse(now + Duration::from_millis(200));
         assert_eq!(isl.compact_rect(win, 1.0, 425.0, false), before_down);
         assert_eq!(isl.compact_rect(win, 1.0, 425.0, true), before_up);
+    }
+
+    #[test]
+    fn multi_row_pill_resizes_on_the_edge_it_grows_from() {
+        let side = side_row_height(11.0);
+        assert_eq!(pill_height_rows(11.0, 1), pill_height(11.0));
+        assert_eq!(pill_height_rows(11.0, 3), pill_height(11.0) + 2.0 * side);
+        assert_eq!(pill_height_rows(11.0, 9), pill_height_rows(11.0, 3), "three rows at most");
+
+        let now = Instant::now();
+        let mut isl = Island::new(now);
+        isl.pill_w = 300.0;
+        isl.pill_h = pill_height_rows(11.0, 3);
+        let win = (850, 310);
+        let edge = |isl: &Island, up: bool, y: f32| isl.on_resize_edge(win, 1.0, 425.0, up, (425.0, y));
+        let (_, y, _, h) = isl.compact_rect(win, 1.0, 425.0, false);
+        assert!(edge(&isl, false, y + h - 2.0), "grows down: the bottom edge resizes");
+        assert!(!edge(&isl, false, y + 2.0));
+        assert!(!edge(&isl, false, y + h / 2.0), "the body moves the pill");
+        let (_, uy, _, uh) = isl.compact_rect(win, 1.0, 425.0, true);
+        assert_eq!(uy + uh, 310.0, "grows up from a fixed bottom edge");
+        assert!(edge(&isl, true, uy + 2.0), "grows up: the top edge resizes");
+        assert!(!edge(&isl, true, uy + uh - 2.0));
+        isl.expand(now);
+        assert!(!edge(&isl, false, y + h - 2.0), "the card doesn't resize");
     }
 
     #[test]

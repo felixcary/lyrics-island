@@ -8,7 +8,7 @@ A small native app for Windows, macOS and Linux that shows time-synced lyrics fo
 - **Karaoke highlight:** words light up as they are sung when the lyrics have word timings.
 - **Lyrics:** a local `.lrc` file if there is one, otherwise lrc.red, Better Lyrics, LRCLIB, KuGou, Netease and QQ Music, in that order. Only synced lyrics are used. Online results are cached in the user cache folder under `lyrics-island/desktop/`.
 
-The island can be dragged; its position is saved. **Lock position** (right-click menu or tray) stops it from being dragged. In click-through mode the island ignores the mouse, so use the tray menu, a hotkey, or the app's dock entry to turn it off again: on Linux, **Settings** in the app icon's right-click menu (dock or app grid); on Windows, the **Settings** task in the jump list (right-click the app pinned to the taskbar or Start); on macOS, a Dock icon appears while the island is hidden or click-through is on, and its menu has **Settings…**.
+The island can be dragged; its position is saved. Drag its bottom edge down (its top edge up when it sits near the bottom of the screen) to show up to three lyric lines: the current line, then the next, then the previous. The number of lines is saved, and the island shows one line while a song has no lyrics. **Lock position** (right-click menu or tray) stops it from being dragged. In click-through mode the island ignores the mouse, so use the tray menu, a hotkey, or the app's dock entry to turn it off again: on Linux, **Settings** in the app icon's right-click menu (dock or app grid); on Windows, the **Settings** task in the jump list (right-click the app pinned to the taskbar or Start); on macOS, a Dock icon appears while the island is hidden or click-through is on, and its menu has **Settings…**.
 
 ## Install
 
@@ -78,6 +78,7 @@ The file is created with defaults on first start, and **Open config file** in th
 | `ui.theme` | `"system"` | Colour theme for the island and settings window: `"system"`, `"dark"` or `"light"` |
 | `ui.island_max_width` | `850` | Maximum width of the collapsed island in logical pixels (200 to 1400) |
 | `ui.island_font_pt` | `11` | Font size of the collapsed island lyric line in points (8 to 18) |
+| `ui.island_rows` | `1` | Lyric lines the collapsed island shows (1 to 3): the current line, then the next, then the previous. One line while the song has no lyrics |
 | `ui.offset_ms` | `0` | Added to the playback position in ms (−30000 to 30000). Positive values show lines earlier |
 | `ui.karaoke` | `true` | Word-by-word highlight |
 | `ui.island_pos` | `null` | Island position as `[x, y]` in physical pixels; `null` = top centre |

@@ -163,6 +163,8 @@ pub struct UiConfig {
     pub island_max_width: f32,
     /// Compact lyric line font size in pt (8..=18).
     pub island_font_pt: f32,
+    /// Lines the compact pill shows while synced lyrics exist (1..=3): the current line, then the next, then the previous.
+    pub island_rows: u8,
     /// Color theme for the island and settings window.
     pub theme: Theme,
 }
@@ -178,6 +180,7 @@ impl Default for UiConfig {
             karaoke: true,
             island_max_width: 850.0,
             island_font_pt: 11.0,
+            island_rows: 1,
             theme: Theme::System,
         }
     }
@@ -196,6 +199,7 @@ impl UiConfig {
         } else {
             11.0
         };
+        self.island_rows = self.island_rows.clamp(1, 3);
         self
     }
 }

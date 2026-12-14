@@ -1,5 +1,6 @@
 //! The island and settings windows: state, animation, input and per-OS presentation.
 
+mod cursor;
 mod island;
 #[cfg(target_os = "macos")]
 #[path = "present_macos.rs"]
@@ -28,7 +29,8 @@ use crate::config::Config;
 use crate::model::{
     self, Command, Line, Lyrics, PlayerChoice, PlayerState, Status, Theme, UiAction, UiConfig, WindowKind,
 };
-use island::{Bars, Hit, Island, MenuItem, EXPANDED_H, EXPANDED_W, MENU, PILL_MIN_W};
+use cursor::{Cursors, Pointer};
+use island::{Bars, Hit, Island, MenuItem, EXPANDED_H, EXPANDED_W, MAX_ROWS, MENU, PILL_MIN_W};
 use settings::Settings;
 use text::Text;
 
@@ -60,6 +62,9 @@ pub struct Ui {
     system_light: bool,
     mods: ModifiersState,
     scrub_frac: Option<f32>,
+    /// Edge drag resizing the compact pill: physical cursor y and `island_rows` when it started.
+    resize: Option<(f64, u8)>,
+    cursors: Cursors,
     player: Option<PlayerState>,
     lyrics: Option<Arc<Lyrics>>,
     art: Option<Art>,
@@ -91,6 +96,7 @@ impl Ui {
         let init_bounds = isl.bounds(isl_size, primary.scale as f32, canvas_cx, expand_up, now);
         isl_s.set_input_rect(Some(init_bounds), primary.scale as f32, cfg.click_through);
 
+        let cursors = Cursors::new(event_loop, primary.scale);
         let system_light = detect_system_light(&isl_s.window);
         let mut settings = Settings::new(full_cfg, autostart);
         settings.set_status_line("No active media player");
@@ -111,6 +117,8 @@ impl Ui {
             system_light,
             mods: ModifiersState::empty(),
             scrub_frac: None,
+            resize: None,
+            cursors,
             player: None,
             lyrics: None,
             art: None,
@@ -200,6 +208,8 @@ impl Ui {
             self.pill_anchor = resolve_pill_anchor(cfg.island_pos, &self.primary, &self.mons, cfg.island_font_pt);
             self.place_island_canvas(now);
             self.fit_pill(now, old.island_pos == cfg.island_pos);
+        } else if old.island_rows != cfg.island_rows {
+            self.fit_pill(now, true);
         }
         self.line_key = None;
         self.isl_s.redraw();
@@ -236,6 +246,9 @@ impl Ui {
         self.isl.credit.set(&lyrics.as_ref().map_or(String::new(), |l| format!("Lyrics · {}", l.source)));
         self.lyrics = lyrics;
         self.line_key = None;
+        if self.compact_rows() != self.isl.rows {
+            self.fit_pill(Instant::now(), true);
+        }
         self.isl_s.redraw();
     }
 
@@ -288,6 +301,7 @@ impl Ui {
             }
             WindowEvent::Focused(false) => {
                 self.scrub_frac = None;
+                self.finish_resize(&mut out);
                 self.collapse(now);
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
@@ -303,10 +317,17 @@ impl Ui {
                 self.end_drag(event_loop, kind, false, now, &mut out);
                 self.isl.left_at = Some(now);
                 self.set_hover(None);
+                if self.resize.is_none() {
+                    self.cursors.set(&self.isl_s.window, Pointer::Default);
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.end_drag(event_loop, kind, false, now, &mut out);
                 self.isl_s.cursor = position;
+                if let Some((y0, rows0)) = self.resize {
+                    self.drag_rows(y0, rows0, now);
+                    return out;
+                }
                 if self.scrub_frac.is_some() {
                     self.scrub_frac = Some(self.progress_frac_under());
                     self.isl_s.redraw();
@@ -320,6 +341,8 @@ impl Ui {
                         if !locked {
                             s.drag_origin_pos = s.pos;
                             s.dragged_to = None;
+                            // Before the drag: the OS move loop keeps whatever cursor is showing.
+                            self.cursors.set(&s.window, Pointer::Grabbing);
                             s.dragging = s.window.drag_window().is_ok();
                         }
                         self.isl.pressed = None;
@@ -327,12 +350,18 @@ impl Ui {
                 }
                 let h = self.hit_under();
                 self.set_hover(h);
+                self.sync_cursor(now);
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 self.end_drag(event_loop, kind, true, now, &mut out);
                 match state {
                     ElementState::Pressed => {
                         if !self.point_in_island_shape(now) {
+                            return out;
+                        }
+                        if self.on_resize_edge() {
+                            self.resize = Some((self.isl_s.cursor.y, self.cfg.island_rows));
+                            self.isl_s.press = None;
                             return out;
                         }
                         if self.isl.expanded {
@@ -352,6 +381,11 @@ impl Ui {
                         self.isl_s.press = Some(self.isl_s.cursor);
                     }
                     ElementState::Released => {
+                        if self.resize.is_some() {
+                            self.finish_resize(&mut out);
+                            self.sync_cursor(now);
+                            return out;
+                        }
                         if let Some(frac) = self.scrub_frac.take() {
                             self.isl.pressed = None;
                             if let Some(len) = self.player.as_ref().map(|p| p.track.length_ms).filter(|&l| l > 0) {
@@ -367,6 +401,7 @@ impl Ui {
                         if self.isl.pressed.take().is_some() {
                             self.isl_s.redraw();
                         }
+                        self.sync_cursor(now);
                     }
                 }
             }
@@ -508,7 +543,8 @@ impl Ui {
             }
             self.refresh_lines(pos as i64 + self.cfg.offset_ms, now);
         }
-        if self.isl.line.step(now) {
+        // Not `||`: every row must step.
+        if self.isl.line.step(now) | self.isl.line_prev.step(now) | self.isl.line_next.step(now) {
             self.fit_pill(now, true);
         }
         self.isl.cur.step(now);
@@ -595,8 +631,14 @@ impl Ui {
         }
         .map_or("", |l| l.text.as_str());
 
+        let compact_prev = compact_prev(lines, idx, active);
+
         let animate = self.isl_s.shown && self.isl_s.want;
-        let applied = self.isl.line.set(compact, animate && !self.isl.expanded, now);
+        let compact_anim = animate && !self.isl.expanded;
+        // Not `||`: every row must be set.
+        let applied = self.isl.line.set(compact, compact_anim, now)
+            | self.isl.line_prev.set(compact_prev, compact_anim, now)
+            | self.isl.line_next.set(next, compact_anim, now);
         self.isl.cur.set(cur, animate && self.isl.expanded, now);
         self.isl.prev.set(prev);
         self.isl.next.set(next);
@@ -606,12 +648,73 @@ impl Ui {
         }
     }
 
+    fn has_lyrics(&self) -> bool {
+        self.lyrics.as_ref().is_some_and(|l| !l.lines.is_empty())
+    }
+
+    /// Rows the compact pill shows: the configured count while the track has lyrics, else just one.
+    fn compact_rows(&self) -> u8 {
+        if self.has_lyrics() {
+            self.cfg.island_rows.clamp(1, MAX_ROWS)
+        } else {
+            1
+        }
+    }
+
+    /// The cursor is on the compact pill's resize edge, and resizing is possible (the pill has lyrics to show).
+    fn on_resize_edge(&self) -> bool {
+        if self.cfg.click_through || !self.has_lyrics() {
+            return false;
+        }
+        let s = self.isl_s.window.scale_factor() as f32;
+        let sz = self.isl_s.window.inner_size();
+        let c = self.isl_s.cursor;
+        self.isl.on_resize_edge((sz.width, sz.height), s, self.canvas_cx, self.expand_up, (c.x as f32, c.y as f32))
+    }
+
+    /// Snaps `island_rows` to the edge drag: each side-row height dragged away from the pill adds a row.
+    fn drag_rows(&mut self, y0: f64, rows0: u8, now: Instant) {
+        let row_h = island::side_row_height(self.cfg.island_font_pt) as f64 * self.isl_s.window.scale_factor();
+        let dy = self.isl_s.cursor.y - y0;
+        let away = if self.expand_up { -dy } else { dy };
+        let rows = (f64::from(rows0) + away / row_h).round().clamp(1.0, f64::from(MAX_ROWS)) as u8;
+        if rows != self.cfg.island_rows {
+            self.cfg.island_rows = rows;
+            self.fit_pill(now, true);
+            self.isl_s.redraw();
+        }
+    }
+
+    /// Ends an edge drag; a changed row count is saved through the app shell.
+    fn finish_resize(&mut self, out: &mut Vec<UiAction>) {
+        if let Some((_, rows0)) = self.resize.take() {
+            if self.cfg.island_rows != rows0 {
+                out.push(UiAction::SetUiConfig(self.cfg.clone()));
+            }
+        }
+    }
+
+    /// Open hand over a movable pill, closed hand while it moves, resize arrows on its resize edge.
+    fn sync_cursor(&mut self, now: Instant) {
+        let p = if self.resize.is_some() || self.on_resize_edge() {
+            Pointer::Resize
+        } else if self.isl_s.dragging {
+            Pointer::Grabbing
+        } else if self.isl.expanded || self.cfg.island_locked || !self.point_in_island_shape(now) {
+            Pointer::Default
+        } else {
+            Pointer::Grab
+        };
+        self.cursors.set(&self.isl_s.window, p);
+    }
+
     fn fit_pill(&mut self, now: Instant, animate: bool) {
         let mon = monitor_at(self.pill_anchor, &self.primary, &self.mons);
         let scale = self.isl_s.window.scale_factor();
         let canvas_w_l = (self.isl_s.size.0 as f64 / scale) as f32;
         let screen_max = (mon.w as f64 / mon.scale * 0.85) as f32;
         let max = self.cfg.island_max_width.min(screen_max).min(canvas_w_l);
+        self.isl.rows = self.compact_rows();
         self.isl.fit_pill(&mut self.text, scale as f32, self.cfg.island_font_pt, max, now, animate);
         self.sync_island_input_rect(now);
     }
@@ -813,6 +916,10 @@ impl Ui {
             return;
         }
         s.dragging = false;
+        if kind == WindowKind::Island {
+            self.sync_cursor(now);
+        }
+        let s = self.surface(kind);
         let origin = s.drag_origin_pos;
         let Some(p) = s.dragged_to.take() else { return };
         s.pos = p;
@@ -1345,6 +1452,16 @@ fn pick(lines: &[Line], t: i64) -> (Option<usize>, bool) {
     (Some(i), !cur.text.is_empty() && t < start + max)
 }
 
+/// The compact pill's previous row for `pick`'s result: in a gap between lines (the center row shows the title)
+/// it keeps the line just sung.
+fn compact_prev(lines: &[Line], idx: Option<usize>, active: bool) -> &str {
+    match idx {
+        Some(i) if active => i.checked_sub(1).map_or("", |j| lines[j].text.as_str()),
+        Some(i) => lines[i].text.as_str(),
+        None => "",
+    }
+}
+
 fn sung(line: &Line, t: i64) -> (Range<usize>, f32) {
     let mut off = 0;
     let mut res = (0..0, 0.0);
@@ -1471,6 +1588,20 @@ mod tests {
         assert_eq!(pick(&open, 9000), (Some(0), false));
         assert_eq!(pick(&open, 30500), (Some(1), true));
         assert_eq!(pick(&open, 31500), (Some(2), false));
+    }
+
+    #[test]
+    fn compact_previous_row_keeps_the_line_just_sung_in_a_gap() {
+        let lines = [line(1000, Some(3000), "a"), line(5000, Some(6000), "b"), line(20000, None, "c")];
+        let prev = |t| {
+            let (idx, active) = pick(&lines, t);
+            compact_prev(&lines, idx, active)
+        };
+        assert_eq!(prev(500), "", "before the first line");
+        assert_eq!(prev(2000), "", "first line has no previous");
+        assert_eq!(prev(5500), "a", "singing b");
+        assert_eq!(prev(7000), "b", "gap after b: the title takes the center, b moves up");
+        assert_eq!(prev(21000), "b", "singing c");
     }
 
     #[test]
