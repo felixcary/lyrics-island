@@ -38,9 +38,13 @@ use text::Text;
 const FRAME_FAST: Duration = Duration::from_micros(8_333);
 const FRAME_PLAYING: Duration = Duration::from_micros(16_667);
 const COLLAPSE_DELAY: Duration = Duration::from_millis(1500);
+/// Focus loss is judged after the window manager has published the new active window.
+const FOCUS_SETTLE: Duration = Duration::from_millis(150);
 /// Logical px the pointer must travel with the button down before a click becomes a window drag.
 const DRAG_PX: f64 = 7.0;
 const KEY_SEEK_MS: u64 = 5000;
+/// Volume percent per arrow key or wheel line on the volume row.
+const VOLUME_STEP: i16 = 5;
 /// Headroom around `EXPANDED_H` inside the fixed island canvas so spring settle never clips.
 const CANVAS_PAD_H: f32 = 24.0;
 /// Logical px kept between the island and any screen edge it is pushed against.
@@ -64,6 +68,12 @@ pub struct Ui {
     system_light: bool,
     mods: ModifiersState,
     scrub_frac: Option<f32>,
+    /// The volume slider is being dragged; the player's own (lagging) volume reports are ignored meanwhile.
+    vol_drag: bool,
+    /// Fractional volume percent scrolled but not applied yet.
+    wheel_acc: f32,
+    /// The island lost focus; it collapses unless the shell (screenshot UI, overview) took it.
+    focus_lost_at: Option<Instant>,
     /// Edge drag resizing the compact pill: physical cursor y and `island_rows` when it started.
     resize: Option<(f64, u8)>,
     cursors: Cursors,
@@ -99,7 +109,7 @@ impl Ui {
         isl_s.set_input_rect(Some(init_bounds), primary.scale as f32, cfg.click_through);
 
         let cursors = Cursors::new(event_loop, primary.scale);
-        let system_light = detect_system_light(&isl_s.window);
+        let system_light = system_light(isl_s.window.theme());
         let mut settings = Settings::new(full_cfg, autostart);
         settings.set_status_line("No active media player");
 
@@ -119,6 +129,9 @@ impl Ui {
             system_light,
             mods: ModifiersState::empty(),
             scrub_frac: None,
+            vol_drag: false,
+            wheel_acc: 0.0,
+            focus_lost_at: None,
             resize: None,
             cursors,
             player: None,
@@ -191,6 +204,18 @@ impl Ui {
         }
     }
 
+    /// The desktop switched between light and dark; matters while the theme setting is System.
+    pub fn set_system_light(&mut self, light: bool) {
+        if self.system_light == light {
+            return;
+        }
+        self.system_light = light;
+        self.isl_s.redraw();
+        if let Some(s) = self.set_s.as_mut() {
+            s.redraw();
+        }
+    }
+
     pub fn set_update(&mut self, version: &str) {
         self.settings.update = Some(version.to_owned());
         if let Some(s) = self.set_s.as_mut() {
@@ -254,11 +279,41 @@ impl Ui {
         } else {
             self.settings.set_status_line("No active media player");
         }
+        self.isl.shuffle = state.as_ref().and_then(|p| p.shuffle);
+        self.isl.repeat = state.as_ref().and_then(|p| p.repeat);
+        if !self.vol_drag {
+            self.isl.volume = state.as_ref().and_then(|p| p.volume);
+        }
         self.player = state;
         self.isl_s.redraw();
         if let Some(s) = self.set_s.as_mut() {
             s.redraw();
         }
+    }
+
+    /// Shows `pct` now and asks the player for it; None when it's already there or there's no volume.
+    fn set_volume(&mut self, pct: u8) -> Option<UiAction> {
+        let pct = pct.min(100);
+        let cur = self.isl.volume?;
+        if (cur * 100.0).round() as u8 == pct {
+            return None;
+        }
+        self.isl.volume = Some(f64::from(pct) / 100.0);
+        if let Some(p) = self.player.as_mut() {
+            p.volume = self.isl.volume;
+        }
+        self.isl_s.redraw();
+        Some(UiAction::Player(Command::SetVolume(pct)))
+    }
+
+    fn step_volume(&mut self, delta: i16) -> Option<UiAction> {
+        let cur = (self.isl.volume? * 100.0).round() as i16;
+        self.set_volume((cur + delta).clamp(0, 100) as u8)
+    }
+
+    fn volume_pct_under(&self) -> u8 {
+        let (_, y) = self.cursor_logical_in_expanded();
+        self.isl.volume_pct(y)
     }
 
     pub fn set_lyrics(&mut self, lyrics: Option<Arc<Lyrics>>) {
@@ -298,13 +353,7 @@ impl Ui {
                 s.prev_bounds = None;
                 s.redraw();
             }
-            WindowEvent::ThemeChanged(theme) => {
-                self.system_light = matches!(theme, winit::window::Theme::Light);
-                self.isl_s.redraw();
-                if let Some(s) = self.set_s.as_mut() {
-                    s.redraw();
-                }
-            }
+            WindowEvent::ThemeChanged(theme) => self.set_system_light(system_light(Some(theme))),
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::ScaleFactorChanged { .. } => {
                 (self.primary, self.mons) = Mon::discover(event_loop);
@@ -321,8 +370,9 @@ impl Ui {
             WindowEvent::Focused(false) => {
                 self.scrub_frac = None;
                 self.finish_resize(&mut out);
-                self.collapse(now);
+                self.focus_lost_at = Some(now);
             }
+            WindowEvent::Focused(true) => self.focus_lost_at = None,
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if let Some(a) = self.on_island_key(event_loop, &event.logical_key, now) {
                     out.push(a);
@@ -335,7 +385,6 @@ impl Ui {
             WindowEvent::CursorLeft { .. } => {
                 self.end_drag(event_loop, kind, false, now, &mut out);
                 self.isl.left_at = Some(now);
-                self.set_hover(None);
                 if self.resize.is_none() {
                     self.cursors.set(&self.isl_s.window, Pointer::Default);
                 }
@@ -350,6 +399,10 @@ impl Ui {
                 if self.scrub_frac.is_some() {
                     self.scrub_frac = Some(self.progress_frac_under());
                     self.isl_s.redraw();
+                    return out;
+                }
+                if self.vol_drag {
+                    out.extend(self.set_volume(self.volume_pct_under()));
                     return out;
                 }
                 let locked = self.cfg.island_locked;
@@ -367,9 +420,20 @@ impl Ui {
                         self.isl.pressed = None;
                     }
                 }
-                let h = self.hit_under();
-                self.set_hover(h);
                 self.sync_cursor(now);
+            }
+            WindowEvent::MouseWheel { delta, .. } if self.isl.expanded && self.hit_under() == Some(Hit::Volume) => {
+                // By distance, not per event: touchpads send many small pixel deltas.
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => (p.y / 40.0) as f32,
+                };
+                self.wheel_acc += lines * f32::from(VOLUME_STEP);
+                let steps = self.wheel_acc.trunc();
+                self.wheel_acc -= steps;
+                if steps != 0.0 {
+                    out.extend(self.step_volume(steps as i16));
+                }
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 self.end_drag(event_loop, kind, true, now, &mut out);
@@ -392,6 +456,13 @@ impl Ui {
                                 self.isl_s.redraw();
                                 return out;
                             }
+                            if hit == Some(Hit::Volume) {
+                                self.isl_s.press = None;
+                                self.isl.pressed = Some(Hit::Volume);
+                                self.vol_drag = true;
+                                out.extend(self.set_volume(self.volume_pct_under()));
+                                return out;
+                            }
                             self.isl_s.press = Some(self.isl_s.cursor);
                             self.isl.pressed = hit;
                             self.isl_s.redraw();
@@ -403,6 +474,11 @@ impl Ui {
                         if self.resize.is_some() {
                             self.finish_resize(&mut out);
                             self.sync_cursor(now);
+                            return out;
+                        }
+                        if std::mem::take(&mut self.vol_drag) {
+                            self.isl.pressed = None;
+                            self.isl_s.redraw();
                             return out;
                         }
                         if let Some(frac) = self.scrub_frac.take() {
@@ -449,13 +525,7 @@ impl Ui {
                     s.redraw();
                 }
             }
-            WindowEvent::ThemeChanged(theme) => {
-                self.system_light = matches!(theme, winit::window::Theme::Light);
-                self.isl_s.redraw();
-                if let Some(s) = self.set_s.as_mut() {
-                    s.redraw();
-                }
-            }
+            WindowEvent::ThemeChanged(theme) => self.set_system_light(system_light(Some(theme))),
             WindowEvent::CloseRequested => self.close_settings(),
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::CursorMoved { position, .. } => {
@@ -570,13 +640,28 @@ impl Ui {
         self.bars.step(now, playing && self.isl_s.shown);
 
         let mut wake = None;
+        // Clicking another window collapses the card; the shell taking focus (screenshot, overview) doesn't.
+        if let Some(lost) = self.focus_lost_at {
+            if now >= lost + FOCUS_SETTLE {
+                self.focus_lost_at = None;
+                if !shell_has_focus() {
+                    self.collapse(now);
+                }
+            } else {
+                wake = Some(lost + FOCUS_SETTLE);
+            }
+        }
         if let (true, Some(left)) = (self.isl.expanded, self.isl.left_at) {
             if self.scrub_frac.is_none() {
                 let at = left + COLLAPSE_DELAY;
-                if now >= at {
-                    self.collapse(now);
+                if now < at {
+                    wake = Some(wake.map_or(at, |w: Instant| w.min(at)));
+                } else if shell_has_focus() {
+                    // The screenshot UI grabs the pointer too; keep the card while it's up.
+                    let again = now + Duration::from_millis(500);
+                    wake = Some(wake.map_or(again, |w: Instant| w.min(again)));
                 } else {
-                    wake = Some(at);
+                    self.collapse(now);
                 }
             }
         }
@@ -718,6 +803,8 @@ impl Ui {
             Pointer::Resize
         } else if self.isl_s.dragging {
             Pointer::Grabbing
+        } else if self.isl.expanded && self.hit_under().is_some() {
+            Pointer::Click
         } else if self.isl.expanded || self.cfg.island_locked || !self.point_in_island_shape(now) {
             Pointer::Default
         } else {
@@ -820,9 +907,21 @@ impl Ui {
     fn activate_hit(&mut self, el: &ActiveEventLoop, hit: Hit, now: Instant) -> Option<UiAction> {
         match hit {
             Hit::Button(cmd) => Some(UiAction::Player(cmd)),
+            Hit::Shuffle => {
+                let on = !self.isl.shuffle?;
+                self.isl.shuffle = Some(on);
+                self.isl_s.redraw();
+                Some(UiAction::Player(Command::SetShuffle(on)))
+            }
+            Hit::Repeat => {
+                let next = self.isl.repeat?.next();
+                self.isl.repeat = Some(next);
+                self.isl_s.redraw();
+                Some(UiAction::Player(Command::SetRepeat(next)))
+            }
             Hit::PrevLine => self.prev_line_target_ms().map(|ms| self.seek(ms)),
             Hit::NextLine => self.next_line_target_ms().map(|ms| self.seek(ms)),
-            Hit::Progress => None,
+            Hit::Progress | Hit::Volume => None,
             Hit::Menu(item) => self.activate_menu(el, item, now),
         }
     }
@@ -868,9 +967,11 @@ impl Ui {
                 None => None,
             },
             Key::Named(NamedKey::Space) => match self.isl.focus {
-                Some(f) if f != Hit::Progress => self.activate_hit(el, f, now),
+                Some(f) if f != Hit::Progress && f != Hit::Volume => self.activate_hit(el, f, now),
                 _ => Some(UiAction::Player(Command::PlayPause)),
             },
+            Key::Named(NamedKey::ArrowLeft) if self.isl.focus == Some(Hit::Volume) => self.step_volume(-VOLUME_STEP),
+            Key::Named(NamedKey::ArrowRight) if self.isl.focus == Some(Hit::Volume) => self.step_volume(VOLUME_STEP),
             Key::Named(NamedKey::ArrowLeft) => {
                 let pos = self.player.as_ref()?.position_now();
                 Some(self.seek(pos.saturating_sub(KEY_SEEK_MS)))
@@ -910,13 +1011,6 @@ impl Ui {
     fn progress_frac_under(&self) -> f32 {
         let (x, _) = self.cursor_logical_in_expanded();
         self.isl.progress_frac(x)
-    }
-
-    fn set_hover(&mut self, h: Option<Hit>) {
-        if self.isl.hover != h {
-            self.isl.hover = h;
-            self.isl_s.redraw();
-        }
     }
 
     /// Applies the drag delta `(dx, dy)` to the stationary compact-pill anchor so dragging
@@ -1274,15 +1368,56 @@ impl Surface {
     }
 }
 
-fn detect_system_light(window: &Window) -> bool {
-    if let Some(t) = window.theme() {
-        return matches!(t, winit::window::Theme::Light);
-    }
+/// The desktop shell holds focus (screenshot UI, overview); only knowable on Linux/X11.
+fn shell_has_focus() -> bool {
+    #[cfg(target_os = "linux")]
+    return present::shell_has_focus();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+/// Whether the desktop is light. On Linux the settings portal decides (GNOME/KDE's dark-mode switch; winit's
+/// X11 theme doesn't track it); elsewhere, or without a portal, the window's theme. Dark when unknown.
+fn system_light(window_theme: Option<winit::window::Theme>) -> bool {
     #[cfg(target_os = "linux")]
     if let Some(light) = linux_portal_light() {
         return light;
     }
-    false
+    window_theme.is_some_and(|t| t == winit::window::Theme::Light)
+}
+
+/// Calls `on_change(light)` whenever the desktop's color scheme changes (portal `SettingChanged`).
+#[cfg(target_os = "linux")]
+pub fn watch_system_theme(on_change: impl Fn(bool) + Send + 'static) {
+    use zbus::blocking::MessageIterator;
+    use zbus::message::Type;
+    use zbus::MatchRule;
+    let _ = std::thread::Builder::new().name("theme-watch".into()).spawn(move || loop {
+        let iter = zbus::blocking::connection::Builder::session().and_then(|b| b.build()).ok().and_then(|conn| {
+            let rule = MatchRule::builder()
+                .msg_type(Type::Signal)
+                .interface("org.freedesktop.portal.Settings")
+                .ok()?
+                .member("SettingChanged")
+                .ok()?
+                .build();
+            MessageIterator::for_match_rule(rule, &conn, Some(8)).ok()
+        });
+        for msg in iter.into_iter().flatten() {
+            let Ok(msg) = msg else { break };
+            let body = msg.body();
+            let Ok((ns, key, val)) = body.deserialize::<(String, String, zbus::zvariant::OwnedValue)>() else {
+                continue;
+            };
+            if ns == "org.freedesktop.appearance" && key == "color-scheme" {
+                if let Some(light) = scheme_light(&val) {
+                    on_change(light);
+                }
+            }
+        }
+        // No session bus or it went away: try again later.
+        std::thread::sleep(Duration::from_secs(5));
+    });
 }
 
 #[cfg(target_os = "linux")]
@@ -1301,8 +1436,13 @@ fn linux_portal_light() -> Option<bool> {
             &("org.freedesktop.appearance", "color-scheme"),
         )
         .ok()?;
-    let val: zbus::zvariant::OwnedValue = reply.body().deserialize().ok()?;
-    let mut v: &zbus::zvariant::Value<'_> = &val;
+    scheme_light(&reply.body().deserialize().ok()?)
+}
+
+/// Portal `color-scheme`: 1 prefers dark; 0 (no preference) and 2 light.
+#[cfg(target_os = "linux")]
+fn scheme_light(val: &zbus::zvariant::Value<'_>) -> Option<bool> {
+    let mut v = val;
     while let zbus::zvariant::Value::Value(inner) = v {
         v = inner;
     }

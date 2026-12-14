@@ -1,5 +1,5 @@
 //! Island pointer shapes: an open hand over the pill, a closed hand while it moves, vertical arrows on the edge that
-//! resizes it. Windows has no hand cursors (winit maps Grab and Grabbing to the move arrows), so they are drawn here.
+//! resizes it, a pointing hand over the expanded card's controls. Windows has no hand cursors (winit maps Grab and Grabbing to the move arrows), so they are drawn here.
 
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Cursor, CursorIcon, Window};
@@ -10,6 +10,8 @@ pub enum Pointer {
     Grab,
     Grabbing,
     Resize,
+    /// Over a control of the expanded card: its only hover feedback.
+    Click,
 }
 
 pub struct Cursors {
@@ -59,6 +61,7 @@ impl Cursors {
             Pointer::Resize => CursorIcon::NsResize,
             Pointer::Grab => CursorIcon::Grab,
             Pointer::Grabbing => CursorIcon::Grabbing,
+            Pointer::Click => CursorIcon::Pointer,
         };
         #[cfg(windows)]
         if let (Some(h), Pointer::Grab | Pointer::Grabbing) = (&self.hands, p) {

@@ -56,6 +56,9 @@ pub enum AppEvent {
     Action(Action),
     ConfigFileChanged,
     UpdateAvailable(update::Update),
+    /// The desktop switched light/dark (Linux settings portal).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    SystemTheme(bool),
 }
 
 const SAVE_DEBOUNCE: Duration = Duration::from_secs(1);
@@ -426,6 +429,13 @@ impl ApplicationHandler<AppEvent> for App {
             }),
         ));
         update::spawn(self.proxy.clone());
+        #[cfg(target_os = "linux")]
+        {
+            let proxy = self.proxy.clone();
+            ui::watch_system_theme(move |light| {
+                let _ = proxy.send_event(AppEvent::SystemTheme(light));
+            });
+        }
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: AppEvent) {
@@ -455,6 +465,11 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::Lyrics(..) | AppEvent::Art(..) => {}
             AppEvent::Action(a) => self.on_action(event_loop, a),
             AppEvent::ConfigFileChanged => self.on_config_file_changed(),
+            AppEvent::SystemTheme(light) => {
+                if let Some(ui) = self.ui.as_mut() {
+                    ui.set_system_light(light);
+                }
+            }
             AppEvent::UpdateAvailable(u) => {
                 if let Some(t) = self.tray.as_mut() {
                     t.set_update(&u.version);

@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::model::{Line, Lyrics, Track};
 use parse::{parse_kpoe, parse_limusic, parse_lrc, parse_ms_lines, parse_ttml, parse_unison, parse_yrc};
-use text::{clean_artist, clean_title, enc, first_artist, title_matches};
+use text::{clean_artist, clean_title, enc, first_artist, has_han, is_chinese, title_matches};
 
 const LIMUSIC: &str = "https://lyrics.limusic.app";
 const UNISON: &str = "https://unison.betterlyrics.org/lyrics";
@@ -63,8 +63,8 @@ pub fn fetch(track: &Track, lrc_dirs: &[PathBuf], cancel: &AtomicBool) -> Option
 
     // Album is part of the key: Better Lyrics matches on it, so a late-arriving album is a different query.
     let cache = dirs::cache_dir().map(|d| {
-        // v3: entries from before LastWave / lrc mux may hold line-only lyrics a word source now has.
-        let key = format!("v3\n{artist}\n{title}\n{dur}\n{}", track.album);
+        // v4: entries from before the hanzi filter may hold QQ's "no lyrics" placeholder.
+        let key = format!("v4\n{artist}\n{title}\n{dur}\n{}", track.album);
         d.join("lyrics-island").join("desktop").join(format!("{:016x}.json", fnv1a(key.as_bytes())))
     });
     if let Some(hit) = cache.as_deref().and_then(read_cache) {
@@ -260,12 +260,22 @@ fn walk(providers: &[Provider], q: &Query, cancelled: impl Fn() -> bool) -> Opti
         if fallback.is_some() && !may_have_words {
             continue;
         }
-        match provider(q) {
+        match provider(q).and_then(|(lines, source)| Some((without_hanzi(q, lines)?, source))) {
             Some(hit) if hit.0.iter().any(|l| !l.words.is_empty()) => return Some(Some(hit)),
             hit => fallback = fallback.or(hit),
         }
     }
     Some(fallback)
+}
+
+/// For a song whose title, artist and album have no hanzi, drops Chinese lines: QQ / Netease / KuGou add the
+/// artist's Chinese name and answer songs they lack with "此歌曲为没有填词的纯音乐，请您欣赏". None when nothing is left.
+fn without_hanzi(q: &Query, lines: Vec<Line>) -> Option<Vec<Line>> {
+    if [q.title, q.artist, q.album].iter().any(|s| has_han(s)) {
+        return Some(lines);
+    }
+    let kept: Vec<Line> = lines.into_iter().filter(|l| !is_chinese(&l.text)).collect();
+    kept.iter().any(|l| !l.text.is_empty()).then_some(kept)
 }
 
 // shortcut: players expose no YouTube video id, so a placeholder id makes Limusic answer by name; pass the real id if one ever shows up.
@@ -425,6 +435,22 @@ mod tests {
         assert_eq!(source(&[(miss, true), (line_b, false)]), Some(Some("b")));
         assert_eq!(source(&[(miss, true)]), Some(None));
         assert!(walk(&[(word, true)], &q, || true).is_none());
+    }
+
+    #[test]
+    fn drops_hanzi_only_for_songs_without_hanzi() {
+        let l = |t: &str| Line { start_ms: 0, end_ms: None, text: t.into(), words: Vec::new() };
+        let west = Query { title: "Time", artist: "Hans Zimmer", first: "Hans Zimmer", album: "", dur: 275 };
+        // QQ's placeholder for songs it has no lyrics for: nothing left, so the next source / the title shows.
+        assert!(without_hanzi(&west, vec![l("此歌曲为没有填词的纯音乐，请您欣赏")]).is_none());
+        let kept = without_hanzi(&west, vec![l("Michael Bublé (麦可·布雷)"), l("Everywhere you go"), l("")]).unwrap();
+        assert_eq!(kept.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["Everywhere you go", ""]);
+        // Japanese and Korean lines keep their kanji / hanja.
+        assert_eq!(without_hanzi(&west, vec![l("夢ならばどれほどよかったでしょう")]).unwrap().len(), 1);
+        assert_eq!(without_hanzi(&west, vec![l("사랑 愛")]).unwrap().len(), 1);
+        // A Chinese song keeps everything.
+        let cn = Query { title: "晴天", artist: "周杰倫", first: "周杰倫", album: "", dur: 269 };
+        assert_eq!(without_hanzi(&cn, vec![l("故事的小黄花")]).unwrap().len(), 1);
     }
 
     #[test]

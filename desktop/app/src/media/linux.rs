@@ -12,7 +12,7 @@ use zbus::MatchRule;
 
 use super::players::{self, Seen};
 use super::{wait, Emitter, Msg};
-use crate::model::{ArtRef, Command, PlayerChoice, PlayerEntry, PlayerState, Status, Track};
+use crate::model::{ArtRef, Command, PlayerChoice, PlayerEntry, PlayerState, Repeat, Status, Track};
 
 const PREFIX: &str = "org.mpris.MediaPlayer2.";
 const PATH: &str = "/org/mpris/MediaPlayer2";
@@ -173,7 +173,21 @@ fn send_command(conn: &Connection, active: &ActiveMeta, cmd: Command, emit: &mut
             }
             emit.push_seek(ms);
         }
+        Command::SetShuffle(on) => set_prop(conn, dest, "Shuffle", Value::Bool(on)),
+        Command::SetRepeat(r) => {
+            let status = match r {
+                Repeat::Off => "None",
+                Repeat::All => "Playlist",
+                Repeat::One => "Track",
+            };
+            set_prop(conn, dest, "LoopStatus", Value::from(status));
+        }
+        Command::SetVolume(pct) => set_prop(conn, dest, "Volume", Value::F64(f64::from(pct.min(100)) / 100.0)),
     }
+}
+
+fn set_prop(conn: &Connection, dest: Option<&str>, name: &str, value: Value) {
+    let _ = conn.call_method(dest, PATH, Some("org.freedesktop.DBus.Properties"), "Set", &(IFACE, name, value));
 }
 
 fn spawn_signal_listener(tx: Sender<Msg>) {
@@ -408,7 +422,18 @@ fn parse(name: &str, props: &HashMap<String, OwnedValue>) -> (PlayerState, Optio
             }
         }
     }
-    let state = PlayerState { track, status, position_ms: 0, at: Instant::now(), rate };
+    let shuffle = props.get("Shuffle").and_then(|v| match inner(v) {
+        Value::Bool(b) => Some(*b),
+        _ => None,
+    });
+    let repeat = props.get("LoopStatus").and_then(|v| string(v)).and_then(|s| match s.as_str() {
+        "None" => Some(Repeat::Off),
+        "Playlist" => Some(Repeat::All),
+        "Track" => Some(Repeat::One),
+        _ => None,
+    });
+    let volume = props.get("Volume").and_then(|v| number(v)).filter(|v| v.is_finite() && *v >= 0.0);
+    let state = PlayerState { track, status, position_ms: 0, at: Instant::now(), rate, shuffle, repeat, volume };
     (state, position_us, track_id)
 }
 
@@ -558,6 +583,22 @@ mod tests {
         assert!(sent.is_none());
         assert_eq!(reconcile(Some(9_000), Some(10_000), true, &mut None), 10_000, "small stale step back");
         assert_eq!(reconcile(Some(2_000), Some(10_000), true, &mut None), 2_000, "real backward jump");
+    }
+
+    #[test]
+    fn parses_shuffle_repeat_and_volume() {
+        let props = |extra: &[(&str, Value)]| -> HashMap<String, OwnedValue> {
+            extra.iter().map(|(k, v)| (k.to_string(), OwnedValue::try_from(v.try_clone().unwrap()).unwrap())).collect()
+        };
+        let (s, _, _) = parse("x", &props(&[
+            ("Shuffle", Value::Bool(true)),
+            ("LoopStatus", Value::from("Track")),
+            ("Volume", Value::F64(0.42)),
+        ]));
+        assert_eq!((s.shuffle, s.repeat, s.volume), (Some(true), Some(Repeat::One), Some(0.42)));
+        // LiMusic exposes only Volume.
+        let (s, _, _) = parse("x", &props(&[("Volume", Value::F64(1.0))]));
+        assert_eq!((s.shuffle, s.repeat, s.volume), (None, None, Some(1.0)));
     }
 
     #[test]

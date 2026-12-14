@@ -468,6 +468,20 @@ fn create_shm_file() -> File {
     try_shm_in(&std::env::temp_dir()).expect("Wayland shm temp file")
 }
 
+/// True while the desktop shell itself holds focus: no window is active (`_NET_ACTIVE_WINDOW` = 0), as while
+/// GNOME's screenshot UI, overview or a notification grab the keyboard. False without X11 or the property.
+pub fn shell_has_focus() -> bool {
+    let Ok((conn, screen)) = x11rb::connect(None) else { return false };
+    let Some(root) = conn.setup().roots.get(screen).map(|s| s.root) else { return false };
+    let active = || -> Option<u32> {
+        let atom = conn.intern_atom(true, b"_NET_ACTIVE_WINDOW").ok()?.reply().ok()?.atom;
+        let reply = conn.get_property(false, root, atom, AtomEnum::WINDOW, 0, 1).ok()?.reply().ok()?;
+        let id = reply.value32()?.next();
+        id
+    };
+    active() == Some(0)
+}
+
 /// Usable `[x, y, w, h]` rects (physical px) outside panels and docks with struts, from the window manager.
 /// Mutter publishes one per monitor in `_GTK_WORKAREAS_D<n>`; plain EWMH only one `_NET_WORKAREA` for the whole screen.
 /// Empty without an X11 display or when the window manager publishes neither.

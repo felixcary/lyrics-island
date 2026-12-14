@@ -78,6 +78,8 @@ pub(super) fn run(
                             let _ = s.TryChangePlaybackPositionAsync(ticks).and_then(|op| op.join());
                             emit.push_seek(ms);
                         }
+                        // shortcut: shuffle/repeat/volume not wired to SMTC yet (state reports None, so the card disables them).
+                        Command::SetShuffle(_) | Command::SetRepeat(_) | Command::SetVolume(_) => {}
                     }
                 }
             }
@@ -254,6 +256,9 @@ fn sample(session: &Session, art: &mut ArtCache) -> Result<Option<PlayerState>> 
         position_ms,
         at: Instant::now(),
         rate,
+        shuffle: None,
+        repeat: None,
+        volume: None,
     }))
 }
 

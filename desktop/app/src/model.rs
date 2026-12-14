@@ -51,6 +51,24 @@ pub enum Status {
     Stopped,
 }
 
+/// Repeat mode; the card's button cycles Off -> All -> One.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repeat {
+    Off,
+    All,
+    One,
+}
+
+impl Repeat {
+    pub fn next(self) -> Self {
+        match self {
+            Repeat::Off => Repeat::All,
+            Repeat::All => Repeat::One,
+            Repeat::One => Repeat::Off,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PlayerState {
     pub track: Track,
@@ -60,6 +78,10 @@ pub struct PlayerState {
     pub at: Instant,
     /// Playback rate, 1.0 normally.
     pub rate: f64,
+    /// Shuffle, repeat and volume (0.0..=1.0, players may report more); None when the player doesn't expose them.
+    pub shuffle: Option<bool>,
+    pub repeat: Option<Repeat>,
+    pub volume: Option<f64>,
 }
 
 impl PlayerState {
@@ -85,6 +107,10 @@ pub enum Command {
     Previous,
     /// Target playback position in milliseconds.
     Seek(u64),
+    SetShuffle(bool),
+    SetRepeat(Repeat),
+    /// Volume in percent (0..=100).
+    SetVolume(u8),
 }
 
 #[derive(Clone, Debug)]

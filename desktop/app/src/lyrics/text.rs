@@ -93,6 +93,16 @@ pub fn enc(s: &str) -> String {
     out
 }
 
+/// CJK ideographs (hanzi / kanji).
+pub fn has_han(s: &str) -> bool {
+    s.chars().any(|c| matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2A6DF))
+}
+
+/// Chinese text: hanzi without Japanese kana or Korean hangul next to them.
+pub fn is_chinese(s: &str) -> bool {
+    has_han(s) && !s.chars().any(|c| matches!(c as u32, 0x3040..=0x30FF | 0x1100..=0x11FF | 0x3130..=0x318F | 0xAC00..=0xD7AF))
+}
+
 fn skip_ws(b: &[u8], from: usize) -> usize {
     from + b.get(from..).unwrap_or(&[]).iter().take_while(|c| c.is_ascii_whitespace()).count()
 }
