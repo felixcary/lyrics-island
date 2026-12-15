@@ -200,6 +200,83 @@ jobs:
           name: macos-smoke
           path: desktop/smoke/
 
+      # A Setup-installed build that reports 0.0.1 sees the latest release as an update: its popup must download the
+      # new Setup with progress and run it, which replaces the app and starts it again.
+      - name: Build old Windows Setup
+        if: runner.os == 'Windows' && !startsWith(github.ref, 'refs/tags/')
+        run: |
+          perl -0pi -e 's/^version = "[^"]+"/version = "0.0.1"/m' app/Cargo.toml
+          cargo build --release -p lyrics-island
+          git checkout app/Cargo.toml Cargo.lock
+          mkdir -p "$RUNNER_TEMP/old" smoke
+          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp /DAppVersion=0.0.1 "/O$(cygpath -w "$RUNNER_TEMP/old")" packaging/lyrics-island.iss
+
+      - name: Smoke test Windows update
+        if: runner.os == 'Windows' && !startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public static class W {
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
+            [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+            public struct RECT { public int L, T, R, B; }
+          }
+          '@
+          [W]::SetProcessDPIAware() | Out-Null
+          function Shot($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("smoke/$name.png"); $g.Dispose(); $bmp.Dispose()
+          }
+          function Version {
+            (Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Get-ItemProperty |
+              Where-Object DisplayName -eq 'Lyrics Island').DisplayVersion
+          }
+
+          $setup = (Get-Item "$env:RUNNER_TEMP/old/*-setup.exe").FullName
+          Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          "Installed $(Version)"
+          Start-Process "$env:LOCALAPPDATA\Programs\Lyrics Island\lyrics-island.exe"
+
+          $h = [IntPtr]::Zero
+          for ($i = 0; $i -lt 40 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $h = [W]::FindWindow($null, 'Lyrics Island Update') }
+          Start-Sleep 2
+          Shot '1-update-popup'
+          if ($h -eq [IntPtr]::Zero) { throw 'no update popup' }
+          $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
+          $s = ($r.R - $r.L) / 380.0
+          "Popup at $($r.L),$($r.T) size $($r.R - $r.L)x$($r.B - $r.T)"
+          [W]::SetCursorPos([int]($r.L + 290 * $s), [int]($r.T + 154 * $s)) | Out-Null
+          [W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 80; [W]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
+          Start-Sleep -Milliseconds 700
+          Shot '2-update-downloading'
+
+          for ($i = 0; $i -lt 120 -and (Version) -eq '0.0.1'; $i++) { Start-Sleep 1 }
+          "Now installed: $(Version)"
+          Get-ChildItem "$env:LOCALAPPDATA\lyrics-island\update" -ErrorAction SilentlyContinue | Format-Table Name, Length
+          for ($i = 0; $i -lt 30 -and -not (Get-Process lyrics-island -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          Start-Sleep 3
+          Shot '3-update-restarted'
+          if ((Version) -eq '0.0.1') { throw 'Setup did not install the update' }
+          $p = Get-Process lyrics-island -ErrorAction SilentlyContinue
+          if (-not $p) { throw 'the updated app did not start again' }
+          "Restarted: $($p.Path)"
+          Stop-Process -Name lyrics-island -ErrorAction SilentlyContinue
+
+      - name: Upload Windows smoke test results
+        if: always() && runner.os == 'Windows' && !startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke
+          path: desktop/smoke/
+
   release:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')

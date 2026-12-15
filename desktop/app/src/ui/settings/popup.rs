@@ -96,9 +96,9 @@ impl Popup {
         match &self.phase {
             Phase::Ready if self.direct => "Downloads from GitHub, installs, then restarts.".into(),
             Phase::Ready => "Opens the release page to download it.".into(),
+            Phase::Downloading(_, 0) => "Starting download…".into(),
             Phase::Downloading(got, total) => {
-                let pct = if *total > 0 { got * 100 / total } else { 0 };
-                format!("Downloading {:.1} of {:.1} MB · {pct}%", mb(*got), mb(*total))
+                format!("Downloading {:.1} of {:.1} MB · {}%", mb(*got), mb(*total), got * 100 / total)
             }
             Phase::Installing => "Installing…".into(),
             Phase::Opened => "The disk image is open: drag Lyrics Island into Applications.".into(),
