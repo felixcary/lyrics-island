@@ -16,6 +16,8 @@ use crate::AppEvent;
 
 const LATEST: &str = "https://api.github.com/repos/yoelngl/lyrics-island/releases/latest";
 const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// After a failed check (offline at login, GitHub rate limit), so an update isn't missed for a day.
+const RETRY_AFTER: Duration = Duration::from_secs(15 * 60);
 
 pub struct Update {
     pub version: String,
@@ -76,21 +78,27 @@ pub enum Progress {
 
 pub fn spawn(proxy: EventLoopProxy<AppEvent>) {
     let _ = std::thread::Builder::new().name("update-check".into()).spawn(move || loop {
-        if let Some(u) = check() {
-            if proxy.send_event(AppEvent::UpdateAvailable(u)).is_err() {
-                return;
+        let wait = match check() {
+            Some(Some(u)) => {
+                if proxy.send_event(AppEvent::UpdateAvailable(u)).is_err() {
+                    return;
+                }
+                CHECK_EVERY
             }
-        }
-        std::thread::sleep(CHECK_EVERY);
+            Some(None) => CHECK_EVERY,
+            None => RETRY_AFTER,
+        };
+        std::thread::sleep(wait);
     });
 }
 
-fn check() -> Option<Update> {
+/// `Some(None)` = up to date; `None` = GitHub couldn't be asked or gave no usable answer.
+fn check() -> Option<Option<Update>> {
     let body = crate::lyrics::http_get(LATEST, &[("Accept", "application/vnd.github+json")])?;
     let release: Value = serde_json::from_slice(&body).ok()?;
     let tag = release["tag_name"].as_str()?;
     if !newer(tag, env!("CARGO_PKG_VERSION")) {
-        return None;
+        return Some(None);
     }
     let asset = kind().and_then(|kind| {
         let a = release["assets"].as_array()?.iter().find(|a| a["name"].as_str().is_some_and(|n| kind.matches(n)))?;
@@ -101,11 +109,11 @@ fn check() -> Option<Update> {
             kind,
         })
     });
-    Some(Update {
+    Some(Some(Update {
         version: tag.trim_start_matches('v').to_owned(),
         page: release["html_url"].as_str()?.to_owned(),
         asset,
-    })
+    }))
 }
 
 #[cfg(target_os = "linux")]

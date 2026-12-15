@@ -181,9 +181,16 @@ jobs:
           git checkout app/Cargo.toml Cargo.lock
           ./target/release/lyrics-island > smoke/update-app.log 2>&1 &
           app=$!
-          sleep 15
+          # The popup waits on the GitHub API, which shared runners sometimes reach slowly.
+          for i in $(seq 1 45); do
+            sleep 2
+            /tmp/np click-window 380 196 290 154 >> smoke/now-playing.log 2>&1 && break
+          done
           screencapture -x smoke/4-update-popup.png
-          /tmp/np click-window 380 196 290 154 >> smoke/now-playing.log 2>&1
+          if ! grep -q "^clicked" <(tail -1 smoke/now-playing.log); then
+            curl -sI https://api.github.com/repos/yoelngl/lyrics-island/releases/latest | grep -iE '^(HTTP|x-ratelimit)'
+            echo "no update popup"; exit 1
+          fi
           sleep 1
           screencapture -x smoke/5-update-downloading.png
           sleep 14
@@ -247,7 +254,7 @@ jobs:
 
           $h = [IntPtr]::Zero
           # [NullString]: PowerShell would pass $null as "" and look for a window class named "".
-          for ($i = 0; $i -lt 40 -and $h -eq [IntPtr]::Zero; $i++) {
+          for ($i = 0; $i -lt 90 -and $h -eq [IntPtr]::Zero; $i++) {
             Start-Sleep 1; $h = [W]::FindWindow([NullString]::Value, 'Lyrics Island Update')
           }
           Start-Sleep 2
