@@ -48,7 +48,7 @@ fn action(id: &str) -> Option<Action> {
         "reset-positions" => Action::ResetPositions,
         "autostart" => Action::ToggleAutostart,
         "open-config" => Action::OpenConfig,
-        "update" => Action::OpenUpdatePage,
+        "update" => Action::ShowUpdate,
         "quit" => Action::Quit,
         _ => return None,
     })

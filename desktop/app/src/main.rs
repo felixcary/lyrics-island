@@ -44,7 +44,7 @@ pub enum Action {
     ResetPositions,
     ToggleAutostart,
     OpenConfig,
-    OpenUpdatePage,
+    ShowUpdate,
     Quit,
 }
 
@@ -56,6 +56,7 @@ pub enum AppEvent {
     Action(Action),
     ConfigFileChanged,
     UpdateAvailable(update::Update),
+    UpdateProgress(update::Progress),
     /// The desktop switched light/dark (Linux settings portal).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     SystemTheme(bool),
@@ -81,8 +82,10 @@ struct App {
     /// Decoded art by URL; cleared on every new song.
     art_cache: HashMap<String, Arc<Rgba>>,
     save_at: Option<Instant>,
-    /// Release page of a newer version, once the update check found one.
-    update_page: Option<String>,
+    /// The newer release, once the update check found one.
+    update: Option<update::Update>,
+    /// Stops the running update download.
+    update_cancel: Option<Arc<AtomicBool>>,
 }
 
 fn same_song(a: &Track, b: &Track) -> bool {
@@ -195,18 +198,19 @@ impl App {
                 return;
             }
             Action::OpenConfig => return open_config(),
-            Action::OpenUpdatePage => {
-                if let Some(url) = &self.update_page {
-                    open_url(url);
-                }
-                return;
-            }
+            Action::ShowUpdate => return self.show_update(event_loop),
             Action::Quit => return event_loop.exit(),
         }
         self.sync_all_and_save();
     }
 
-    fn on_ui_action(&mut self, action: UiAction) {
+    fn show_update(&mut self, event_loop: &ActiveEventLoop) {
+        if let (Some(ui), Some(u)) = (self.ui.as_mut(), &self.update) {
+            ui.show_update(event_loop, &u.version, u.asset.is_some());
+        }
+    }
+
+    fn on_ui_action(&mut self, event_loop: &ActiveEventLoop, action: UiAction) {
         match action {
             UiAction::Player(cmd) => {
                 if let Some(m) = &self.media {
@@ -231,9 +235,17 @@ impl App {
                 self.cfg.ui.island_pos = None;
                 self.sync_all_and_save();
             }
-            UiAction::OpenUpdatePage => {
-                if let Some(url) = &self.update_page {
-                    open_url(url);
+            UiAction::ShowUpdate => self.show_update(event_loop),
+            UiAction::UpdateNow => {
+                let Some(u) = &self.update else { return };
+                match &u.asset {
+                    Some(a) => self.update_cancel = Some(update::start(a.clone(), self.proxy.clone())),
+                    None => open_url(&u.page),
+                }
+            }
+            UiAction::UpdateCancel => {
+                if let Some(c) = self.update_cancel.take() {
+                    c.store(true, Ordering::Relaxed);
                 }
             }
             UiAction::SetLrcDirs(dirs) => {
@@ -477,8 +489,29 @@ impl ApplicationHandler<AppEvent> for App {
                 if let Some(ui) = self.ui.as_mut() {
                     ui.set_update(&u.version);
                 }
-                self.update_page = Some(u.page);
+                let announce = self.cfg.update_announced.as_deref() != Some(u.version.as_str());
+                if announce {
+                    self.cfg.update_announced = Some(u.version.clone());
+                    self.cfg_mtime = self.cfg.save();
+                }
+                self.update = Some(u);
+                if announce {
+                    self.show_update(event_loop);
+                }
             }
+            AppEvent::UpdateProgress(p) => match p {
+                update::Progress::Restart(_exe) => {
+                    #[cfg(target_os = "linux")]
+                    update::relaunch(&_exe);
+                    event_loop.exit();
+                }
+                update::Progress::Exit => event_loop.exit(),
+                p => {
+                    if let Some(ui) = self.ui.as_mut() {
+                        ui.update_progress(&p);
+                    }
+                }
+            },
         }
     }
 
@@ -486,7 +519,7 @@ impl ApplicationHandler<AppEvent> for App {
         let Some(ui) = self.ui.as_mut() else { return };
         let actions = ui.window_event(event_loop, id, event);
         for action in actions {
-            self.on_ui_action(action);
+            self.on_ui_action(event_loop, action);
         }
     }
 
@@ -516,11 +549,6 @@ fn main() {
     let Some(mut instance_guard) = instance::InstanceGuard::try_lock(open_settings_on_start) else {
         return;
     };
-    // Before any window: Setup replaces the exe and relaunches the new version itself.
-    #[cfg(windows)]
-    if update::apply_pending() {
-        return;
-    }
 
     #[allow(unused_mut)]
     let mut builder = EventLoop::<AppEvent>::with_user_event();
@@ -559,6 +587,8 @@ fn main() {
         if let Err(e) = autostart::set_enabled(true) {
             eprintln!("lyrics-island: can't enable launch at login: {e}");
         }
+    } else if let Err(e) = autostart::repair() {
+        eprintln!("lyrics-island: can't update launch at login: {e}");
     }
     let mut app = App {
         proxy,
@@ -577,7 +607,8 @@ fn main() {
         art_gen: 0,
         art_cache: HashMap::new(),
         save_at: None,
-        update_page: None,
+        update: None,
+        update_cancel: None,
     };
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("lyrics-island: {e}");

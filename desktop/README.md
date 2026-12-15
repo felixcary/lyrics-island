@@ -50,10 +50,18 @@ The Windows installer is built from `packaging/lyrics-island.iss` with [Inno Set
 
 ## Updates
 
-At start and then once a day the app asks the GitHub API for the latest release (`api.github.com/repos/yoelngl/lyrics-island/releases/latest`; no other data is sent). When it's newer than the running version:
+At start and then once a day the app asks the GitHub API for the latest release (`api.github.com/repos/yoelngl/lyrics-island/releases/latest`; no other data is sent). When it's newer than the running version, an **Update available** popup opens (once per version; reopen it from the tray's **Update available: \<version\>…** or Settings → About → **Download update**).
 
-- **Windows, installed with Setup:** the new Setup is downloaded to `%LOCALAPPDATA%\lyrics-island\update\` and run silently the next time the app starts. Setup closes the app, replaces it and starts the new version.
-- **Everywhere else** (Linux packages, AppImage, macOS): the tray menu gets **Update available: \<version\>…**, which opens the release page.
+**Update now** downloads the release file for your install straight from GitHub, with a live progress bar, into the cache folder (`~/.cache/lyrics-island/update/`, `%LOCALAPPDATA%\lyrics-island\update\`, `~/Library/Caches/lyrics-island/update/`), then installs it:
+
+| Installed as | Install step |
+|---|---|
+| `.deb` / `.rpm` / Arch package | `dpkg -i` / `rpm -U` / `pacman -U` through `pkexec`, which asks for your password; then the app restarts |
+| AppImage, or `install.sh` / the tarball in your home folder | the file is swapped in place; then the app restarts |
+| Windows Setup | Setup runs silently, closes the app and starts the new version |
+| macOS | the `.dmg` opens; drag Lyrics Island into Applications |
+
+Any other install (a portable Windows `.exe`, a tarball unpacked under `/usr`, an Intel Mac) gets **Open download page** instead.
 
 ## Settings and config
 

@@ -1,8 +1,13 @@
-//! Update check against the latest GitHub release, at start and then daily.
-//! A Windows copy installed by Setup downloads the new Setup and runs it silently at the next start;
-//! anywhere else the tray offers the release page.
+//! Update check against the latest GitHub release, at start and then daily. The update popup downloads the
+//! release file that matches this install straight from GitHub, reporting progress, and installs it.
 
-use std::time::Duration;
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use winit::event_loop::EventLoopProxy;
@@ -15,6 +20,58 @@ const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 pub struct Update {
     pub version: String,
     pub page: String,
+    /// The release file for this install; None (unknown install, other CPU) means the popup offers the page.
+    pub asset: Option<Asset>,
+}
+
+#[derive(Clone)]
+pub struct Asset {
+    name: String,
+    url: String,
+    size: u64,
+    kind: Kind,
+}
+
+/// How this copy was installed, which decides the file to fetch and how to install it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(dead_code)] // each OS builds only its own kinds
+enum Kind {
+    Deb,
+    Rpm,
+    Pacman,
+    AppImage,
+    /// A user-writable binary, e.g. from install.sh or the tarball: replaced in place.
+    Binary,
+    Setup,
+    Dmg,
+}
+
+impl Kind {
+    fn matches(self, name: &str) -> bool {
+        match self {
+            Kind::Deb => name.ends_with("_amd64.deb"),
+            Kind::Rpm => name.ends_with(".x86_64.rpm"),
+            Kind::Pacman => name.ends_with("-x86_64.pkg.tar.zst"),
+            Kind::AppImage => name.ends_with("-x86_64.AppImage"),
+            Kind::Binary => name == "lyrics-island",
+            Kind::Setup => name.ends_with("-windows-x86_64-setup.exe"),
+            Kind::Dmg => name.ends_with("-macos-arm64.dmg"),
+        }
+    }
+}
+
+#[allow(dead_code)] // each OS reaches only its own outcomes
+pub enum Progress {
+    /// Downloaded and total bytes.
+    Bytes(u64, u64),
+    Installing,
+    /// Installed over this binary: start it once this process is gone, then exit.
+    Restart(PathBuf),
+    /// Setup took over; it closes the app and starts the new version itself.
+    Exit,
+    /// Handed to the system (the macOS disk image); the user finishes from there.
+    Opened,
+    Failed(String),
 }
 
 pub fn spawn(proxy: EventLoopProxy<AppEvent>) {
@@ -35,18 +92,192 @@ fn check() -> Option<Update> {
     if !newer(tag, env!("CARGO_PKG_VERSION")) {
         return None;
     }
-    let version = tag.trim_start_matches('v').to_owned();
-    #[cfg(windows)]
-    if win::installed() {
-        let setup = release["assets"].as_array()?.iter().find(|a| {
-            a["name"].as_str().is_some_and(|n| n.ends_with(win::ASSET_SUFFIX))
+    let asset = kind().and_then(|kind| {
+        let a = release["assets"].as_array()?.iter().find(|a| a["name"].as_str().is_some_and(|n| kind.matches(n)))?;
+        Some(Asset {
+            name: a["name"].as_str()?.to_owned(),
+            url: a["browser_download_url"].as_str()?.to_owned(),
+            size: a["size"].as_u64()?,
+            kind,
+        })
+    });
+    Some(Update {
+        version: tag.trim_start_matches('v').to_owned(),
+        page: release["html_url"].as_str()?.to_owned(),
+        asset,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn kind() -> Option<Kind> {
+    if !cfg!(target_arch = "x86_64") {
+        return None;
+    }
+    if std::env::var_os("APPIMAGE").is_some() {
+        return Some(Kind::AppImage);
+    }
+    let exe = std::env::current_exe().ok()?;
+    if !exe.starts_with("/usr") {
+        return Some(Kind::Binary);
+    }
+    if Path::new("/var/lib/dpkg/info/lyrics-island.list").exists() {
+        return Some(Kind::Deb);
+    }
+    let pacman = fs::read_dir("/var/lib/pacman/local").is_ok_and(|d| {
+        d.flatten().any(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("lyrics-island-")))
+    });
+    if pacman {
+        return Some(Kind::Pacman);
+    }
+    // Anything else under /usr (a tarball unpacked by hand) has no package to install; the popup offers the page.
+    Path::new("/var/lib/rpm").exists().then_some(Kind::Rpm)
+}
+
+#[cfg(target_os = "macos")]
+fn kind() -> Option<Kind> {
+    cfg!(target_arch = "aarch64").then_some(Kind::Dmg)
+}
+
+/// Setup puts its uninstaller next to the exe; a portable copy has none and gets the page instead.
+#[cfg(windows)]
+fn kind() -> Option<Kind> {
+    let exe = std::env::current_exe().ok()?;
+    exe.parent()?.join("unins000.exe").is_file().then_some(Kind::Setup)
+}
+
+/// Downloads `asset` on a worker thread, reporting progress, then installs it. Setting the returned flag cancels
+/// the download; nothing is reported after that.
+pub fn start(asset: Asset, proxy: EventLoopProxy<AppEvent>) -> Arc<AtomicBool> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let stop = cancel.clone();
+    // Taken now: once the binary is replaced, /proc/self/exe reads "... (deleted)".
+    let exe = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok());
+    let _ = std::thread::Builder::new().name("update-download".into()).spawn(move || {
+        let send = |p| {
+            let _ = proxy.send_event(AppEvent::UpdateProgress(p));
+        };
+        let res = fetch(&asset, &stop, &send).and_then(|path| {
+            send(Progress::Installing);
+            install(asset.kind, &path, exe)
         });
-        if let Some(a) = setup {
-            win::download(&version, a["browser_download_url"].as_str()?, a["size"].as_u64()?);
-            return None;
+        if !stop.load(Ordering::Relaxed) {
+            send(res.unwrap_or_else(Progress::Failed));
+        }
+    });
+    cancel
+}
+
+fn fetch(asset: &Asset, stop: &AtomicBool, send: &impl Fn(Progress)) -> Result<PathBuf, String> {
+    let dir = dirs::cache_dir().ok_or("no cache folder")?.join("lyrics-island").join("update");
+    // Only the newest download is kept.
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
+    let path = dir.join(&asset.name);
+    let part = dir.join(format!("{}.part", asset.name));
+    let res = crate::lyrics::agent(Duration::from_secs(600))
+        .get(&asset.url)
+        .call()
+        .map_err(|e| format!("Download failed: {e}"))?;
+    let mut body = res.into_body().into_with_config().limit(asset.size + 1).reader();
+    let mut file = fs::File::create(&part).map_err(|e| format!("Can't save the download: {e}"))?;
+    let mut buf = vec![0; 64 * 1024];
+    let mut got = 0;
+    let mut sent_at = Instant::now();
+    send(Progress::Bytes(0, asset.size));
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            drop(file);
+            let _ = fs::remove_file(&part);
+            return Err("Cancelled".into());
+        }
+        let n = body.read(&mut buf).map_err(|e| format!("Download failed: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n]).map_err(|e| format!("Can't save the download: {e}"))?;
+        got += n as u64;
+        if sent_at.elapsed() >= Duration::from_millis(100) {
+            sent_at = Instant::now();
+            send(Progress::Bytes(got, asset.size));
         }
     }
-    Some(Update { version, page: release["html_url"].as_str()?.to_owned() })
+    send(Progress::Bytes(got, asset.size));
+    if got != asset.size {
+        return Err(format!("Download incomplete ({got} of {} bytes)", asset.size));
+    }
+    drop(file);
+    // Renamed only when complete, so a half file is never installed.
+    fs::rename(&part, &path).map_err(|e| format!("Can't save the download: {e}"))?;
+    Ok(path)
+}
+
+#[allow(unused_variables)] // `exe` is only needed where the app replaces or restarts itself
+fn install(kind: Kind, path: &Path, exe: Option<PathBuf>) -> Result<Progress, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let exe = exe.ok_or("Can't locate the running app")?;
+        match kind {
+            Kind::Deb => as_root(&["dpkg", "-i"], path)?,
+            Kind::Rpm => as_root(&["rpm", "-U", "--replacepkgs"], path)?,
+            Kind::Pacman => as_root(&["pacman", "-U", "--noconfirm"], path)?,
+            _ => replace(path, &exe)?,
+        }
+        Ok(Progress::Restart(exe))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open").arg(path).status().map_err(|e| format!("Can't open the disk image: {e}"))?;
+        Ok(Progress::Opened)
+    }
+    #[cfg(windows)]
+    {
+        // /relaunch=1 makes Setup start the new version when it's done (see packaging/lyrics-island.iss).
+        Command::new(path)
+            .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/relaunch=1"])
+            .spawn()
+            .map_err(|e| format!("Can't start Setup: {e}"))?;
+        Ok(Progress::Exit)
+    }
+}
+
+/// Runs a package manager through polkit, which asks for the password in a system dialog.
+#[cfg(target_os = "linux")]
+fn as_root(cmd: &[&str], path: &Path) -> Result<(), String> {
+    let out = Command::new("pkexec").args(cmd).arg(path).output().map_err(|e| format!("Can't run pkexec: {e}"))?;
+    match out.status.code() {
+        Some(0) => Ok(()),
+        // pkexec: 126 = the password dialog was dismissed, 127 = not authorized.
+        Some(126 | 127) => Err("Install cancelled".into()),
+        _ => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            Err(err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("Install failed").trim().to_owned())
+        }
+    }
+}
+
+/// Swaps the downloaded file in for `target` (the AppImage or a user-writable binary).
+#[cfg(target_os = "linux")]
+fn replace(path: &Path, target: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    // Staged next to the target, so the final rename is atomic and never crosses filesystems.
+    let staged = target.with_extension("update");
+    let err = |e: std::io::Error| format!("Can't replace {}: {e}", target.display());
+    fs::copy(path, &staged).map_err(err)?;
+    fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).map_err(err)?;
+    fs::rename(&staged, target).map_err(err)
+}
+
+/// Starts `exe` once this process has exited (only one instance runs at a time); the caller exits right after.
+#[cfg(target_os = "linux")]
+pub fn relaunch(exe: &Path) {
+    let res = Command::new("sh")
+        .args(["-c", r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec "$2""#, "sh"])
+        .arg(std::process::id().to_string())
+        .arg(exe)
+        .spawn();
+    if let Err(e) = res {
+        eprintln!("lyrics-island: can't restart after the update: {e}");
+    }
 }
 
 /// Compares dotted numeric versions (`v` prefix and `-pre` / `+build` suffixes ignored); unparsable means not newer.
@@ -62,86 +293,9 @@ fn newer(candidate: &str, current: &str) -> bool {
     a > b
 }
 
-#[cfg(windows)]
-pub use win::apply_pending;
-
-#[cfg(windows)]
-mod win {
-    use std::fs;
-    use std::path::PathBuf;
-    use std::process::Command;
-    use std::time::Duration;
-
-    pub const ASSET_SUFFIX: &str = "-windows-x86_64-setup.exe";
-    const PREFIX: &str = "lyrics-island-";
-    const SUFFIX: &str = "-setup.exe";
-
-    fn dir() -> Option<PathBuf> {
-        Some(dirs::cache_dir()?.join("lyrics-island").join("update"))
-    }
-
-    /// Setup puts its uninstaller next to the exe; a portable copy has none and is never replaced.
-    pub fn installed() -> bool {
-        std::env::current_exe()
-            .ok()
-            .and_then(|exe| Some(exe.parent()?.join("unins000.exe").is_file()))
-            .unwrap_or(false)
-    }
-
-    pub fn download(version: &str, url: &str, size: u64) {
-        let Some(dir) = dir() else { return };
-        let path = dir.join(format!("{PREFIX}{version}{SUFFIX}"));
-        if path.metadata().is_ok_and(|m| m.len() == size) {
-            return;
-        }
-        let bytes = crate::lyrics::agent(Duration::from_secs(600))
-            .get(url)
-            .call()
-            .and_then(|mut r| r.body_mut().with_config().limit(size + 1).read_to_vec());
-        let bytes = match bytes {
-            Ok(b) if b.len() as u64 == size => b,
-            Ok(b) => return eprintln!("lyrics-island: update download truncated ({} of {size} bytes)", b.len()),
-            Err(e) => return eprintln!("lyrics-island: update download failed: {e}"),
-        };
-        // A newer download supersedes older ones; write beside and rename so a half file is never run.
-        let _ = fs::remove_dir_all(&dir);
-        let part = path.with_extension("part");
-        if let Err(e) = fs::create_dir_all(&dir).and_then(|_| fs::write(&part, bytes)).and_then(|_| fs::rename(&part, &path)) {
-            eprintln!("lyrics-island: can't save update: {e}");
-        }
-    }
-
-    /// Starts a downloaded Setup newer than this build; true means exit now so Setup can replace the exe.
-    pub fn apply_pending() -> bool {
-        if !installed() {
-            return false;
-        }
-        let Some(entries) = dir().and_then(|d| fs::read_dir(d).ok()) else { return false };
-        for path in entries.flatten().map(|e| e.path()) {
-            let version = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix(PREFIX)?.strip_suffix(SUFFIX));
-            if !version.is_some_and(|v| super::newer(v, env!("CARGO_PKG_VERSION"))) {
-                // Already installed, a leftover from a run, or a partial download; in use only while Setup still runs.
-                let _ = fs::remove_file(&path);
-                continue;
-            }
-            // Renamed first: a Setup that fails isn't retried on every start, only after the next daily download.
-            let running = path.with_extension("running.exe");
-            if fs::rename(&path, &running).is_err() {
-                continue;
-            }
-            // /relaunch=1 makes Setup start the new version when it's done (see packaging/lyrics-island.iss).
-            match Command::new(&running).args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/relaunch=1"]).spawn() {
-                Ok(_) => return true,
-                Err(e) => eprintln!("lyrics-island: can't start the update: {e}"),
-            }
-        }
-        false
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::newer;
+    use super::{newer, Kind};
 
     #[test]
     fn compares_numeric_versions() {
@@ -154,5 +308,33 @@ mod tests {
         assert!(!newer("v0.0.9", "0.1.0"));
         assert!(!newer("latest", "0.1.0"));
         assert!(!newer("", "0.1.0"));
+    }
+
+    #[test]
+    fn each_install_kind_picks_exactly_its_release_file() {
+        // Asset names of the v0.3.0 release.
+        let assets = [
+            "lyrics-island",
+            "lyrics-island-0.3.0-1-x86_64.pkg.tar.zst",
+            "lyrics-island-0.3.0-1.x86_64.rpm",
+            "Lyrics-Island-0.3.0-macos-arm64.dmg",
+            "lyrics-island-0.3.0-windows-x86_64-setup.exe",
+            "lyrics-island-linux-x86_64.tar.gz",
+            "lyrics-island_0.3.0_amd64.deb",
+            "Lyrics_Island-0.3.0-x86_64.AppImage",
+        ];
+        let want = [
+            (Kind::Binary, "lyrics-island"),
+            (Kind::Pacman, "lyrics-island-0.3.0-1-x86_64.pkg.tar.zst"),
+            (Kind::Rpm, "lyrics-island-0.3.0-1.x86_64.rpm"),
+            (Kind::Dmg, "Lyrics-Island-0.3.0-macos-arm64.dmg"),
+            (Kind::Setup, "lyrics-island-0.3.0-windows-x86_64-setup.exe"),
+            (Kind::Deb, "lyrics-island_0.3.0_amd64.deb"),
+            (Kind::AppImage, "Lyrics_Island-0.3.0-x86_64.AppImage"),
+        ];
+        for (kind, name) in want {
+            let hits: Vec<_> = assets.iter().filter(|a| kind.matches(a)).collect();
+            assert_eq!(hits, [&name], "{kind:?}");
+        }
     }
 }

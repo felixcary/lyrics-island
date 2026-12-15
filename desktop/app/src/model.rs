@@ -212,8 +212,11 @@ pub enum UiAction {
     Moved(WindowKind, (i32, i32)),
     SetUiConfig(UiConfig),
     ResetPositions,
-    /// Open the release page of the newer version the update check found.
-    OpenUpdatePage,
+    /// Show the update popup for the newer version the update check found.
+    ShowUpdate,
+    /// Download and install the update (popup's Update now).
+    UpdateNow,
+    UpdateCancel,
     SetLrcDirs(Vec<PathBuf>),
     SetHotkeys(crate::config::Hotkeys),
     SetAutostart(bool),

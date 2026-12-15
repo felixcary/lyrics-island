@@ -6,6 +6,8 @@ Changes to the Lyrics Island desktop app. Each release on GitHub uses its sectio
 
 - Pointing at the pill shows previous, play/pause and next bubbles below it (above it when the pill sits low on the screen), flush with its left edge, centred or flush with its right edge to match the pill's side. They wear the pill's glass and hide while the card is open.
 - Between lyrics, and for songs without lyrics, the pill shows the song title with the artist in a smaller gray row under it, also on a one-row pill.
+- A new release opens an **Update available** popup (once per version). **Update now** downloads the right file from GitHub with a live progress bar and installs it: Linux packages through a password prompt, the AppImage or a home-folder install in place, then the app restarts; Windows runs Setup; macOS opens the disk image. Windows no longer updates silently in the background.
+- Fixed: launch at login could stay on but start nothing after the app moved (for example switching from `install.sh` to the `.deb`); the login entry now follows the app.
 
 ## [0.3.0] - 2026-12-14
 

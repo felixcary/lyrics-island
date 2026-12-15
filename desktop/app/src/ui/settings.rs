@@ -23,6 +23,8 @@ use crate::hotkeys::format_shortcut;
 use crate::media::players::{self, Seen};
 use crate::model::{PlayerChoice, PlayerEntry, Theme, UiAction};
 
+pub mod popup;
+
 pub const DEFAULT_W: f32 = 420.0;
 pub const DEFAULT_H: f32 = 746.0;
 pub const MIN_W: f32 = 360.0;
@@ -861,7 +863,7 @@ impl Settings {
                 self.ensure_focused_visible(&layout, win_h);
                 (vec![UiAction::ResetPositions], false, true)
             }
-            ControlId::OpenUpdate => (vec![UiAction::OpenUpdatePage], false, false),
+            ControlId::OpenUpdate => (vec![UiAction::ShowUpdate], false, false),
             ControlId::OffsetReset => {
                 if self.cfg.ui.offset_ms != 0 {
                     self.cfg.ui.offset_ms = 0;
@@ -3509,7 +3511,7 @@ mod tests {
         assert!(s.compute_layout(DEFAULT_W).find(ControlId::OpenUpdate).is_none());
         s.update = Some("9.9.9".into());
         let (actions, _, _) = click_control(&mut s, ControlId::OpenUpdate, DEFAULT_W, DEFAULT_H);
-        assert_eq!(actions, vec![UiAction::OpenUpdatePage]);
+        assert_eq!(actions, vec![UiAction::ShowUpdate]);
         s.update = None;
 
         // Media source cycling and autostart toggle.

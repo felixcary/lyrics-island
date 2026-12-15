@@ -44,6 +44,25 @@ pub fn set_enabled(enable: bool) -> Result<(), String> {
     }
 }
 
+/// Re-points an enabled entry at this binary when the one it names is gone (e.g. switched from install.sh to the
+/// .deb, or the app was moved), so the setting doesn't stay on while login silently starts nothing.
+/// Windows is left alone: the Setup always installs to the same place.
+pub fn repair() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    let target = linux_path()
+        .filter(|p| is_desktop_enabled(p))
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|t| desktop_exe(&t));
+    #[cfg(target_os = "macos")]
+    let target = macos_path().and_then(|p| fs::read_to_string(p).ok()).and_then(|t| plist_exe(&t));
+    #[cfg(windows)]
+    let target: Option<std::path::PathBuf> = None;
+    match target {
+        Some(t) if !t.exists() => set_enabled(true),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn linux_path() -> Option<PathBuf> {
     Some(dirs::config_dir()?.join("autostart").join("lyrics-island.desktop"))
@@ -94,6 +113,22 @@ fn desktop_entry(exe: &Path) -> String {
          StartupNotify=false\n\
          X-GNOME-Autostart-enabled=true\n"
     )
+}
+
+/// The binary an entry written by `desktop_entry` starts.
+#[cfg(any(target_os = "linux", test))]
+fn desktop_exe(text: &str) -> Option<PathBuf> {
+    let exec = text.lines().find_map(|l| l.trim().strip_prefix("Exec="))?;
+    let exec = exec.strip_prefix('"').and_then(|e| e.strip_suffix('"')).unwrap_or(exec);
+    Some(PathBuf::from(exec.replace("\\\"", "\"").replace("\\\\", "\\")))
+}
+
+/// The binary a plist written by `launch_agent_plist` starts.
+#[cfg(any(target_os = "macos", test))]
+fn plist_exe(text: &str) -> Option<PathBuf> {
+    let s = text.split_once("<array><string>")?.1.split_once("</string>")?.0;
+    let s = s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'");
+    Some(PathBuf::from(s.replace("&amp;", "&")))
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -177,6 +212,7 @@ mod tests {
         assert!(is_desktop_enabled(&desk));
         let text = fs::read_to_string(&desk).unwrap();
         assert!(text.contains("Exec=\"/opt/Lyrics Island/bin & more/lyrics-island\""));
+        assert_eq!(desktop_exe(&text), Some(exe.clone()));
 
         fs::write(&desk, "[Desktop Entry]\nX-GNOME-Autostart-enabled=false\n").unwrap();
         assert!(!is_desktop_enabled(&desk));
@@ -188,6 +224,7 @@ mod tests {
 
         let plist = launch_agent_plist(&exe);
         assert!(plist.contains("/opt/Lyrics Island/bin &amp; more/lyrics-island"));
+        assert_eq!(plist_exe(&plist), Some(exe));
 
         let _ = fs::remove_dir_all(&dir);
     }

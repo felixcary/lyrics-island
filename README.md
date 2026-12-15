@@ -132,7 +132,7 @@ The extension has its own preferences window: theme, karaoke, width, font size, 
 - **[Local `.lrc` files](desktop/README.md#local-lyrics)**: point it at your lyrics folders; Enhanced LRC word tags get karaoke too.
 - **[Browser tabs](#players)**: YouTube Music, SoundCloud, Spotify and Apple Music in a browser are recognised by window title, even in a background tab.
 - **Click-through**: the island ignores the mouse so it never gets in the way.
-- **[Automatic updates](desktop/README.md#updates)**: the Windows installer keeps itself up to date; elsewhere the tray tells you when a new release is out.
+- **[Updates](desktop/README.md#updates)**: a popup tells you when a new release is out and installs it in one click, with live download progress.
 - **Launch at login**, **single instance**, and a **lyrics cache** so repeat plays load instantly.
 
 Captured on Ubuntu 24.04 (GNOME Shell 46, X11) with a demo player; lyrics come from the live sources.
@@ -213,7 +213,7 @@ Windows 10 or 11, 64-bit. No administrator rights needed.
 
 Any player that shows up in the Windows volume / media flyout works (Spotify, browsers, Apple Music, Pear Desktop and so on).
 
-**Updates:** the installed app checks GitHub for a new release when it starts and once a day. When there is one, it downloads the new Setup in the background and installs it silently the next time the app starts, then reopens itself.
+**Updates:** the installed app checks GitHub for a new release when it starts and once a day. When there is one, a popup offers **Update now**: it downloads the new Setup with a progress bar and installs it, then reopens the app.
 
 **Uninstall:** **Settings → Apps → Installed apps → Lyrics Island → Uninstall**. This also removes the Start menu entry and **Launch at login**. Settings (`%APPDATA%\lyrics-island\`) and the lyrics cache (`%LOCALAPPDATA%\lyrics-island\`) are kept; delete them by hand if you like.
 

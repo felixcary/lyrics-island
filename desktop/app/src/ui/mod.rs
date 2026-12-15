@@ -31,6 +31,7 @@ use crate::model::{
 };
 use cursor::{Cursors, Pointer};
 use island::{Bars, Hit, Island, MenuItem, EXPANDED_H, EXPANDED_W, MAX_ROWS, MENU};
+use settings::popup::{self, Btn, Phase, Popup};
 use settings::Settings;
 use text::Text;
 
@@ -55,6 +56,9 @@ pub struct Ui {
     text: Text,
     isl_s: Surface,
     set_s: Option<Surface>,
+    /// Update popup window and its state.
+    upd_s: Option<Surface>,
+    popup: Option<Popup>,
     isl: Island,
     settings: Settings,
     bars: Bars,
@@ -97,7 +101,7 @@ impl Ui {
         let pill_anchor = resolve_pill_anchor(cfg.island_pos, &primary, &mons, cfg.island_font_pt);
         let (isl_size, isl_pos, canvas_cx, expand_up, align) =
             island_canvas_geometry(pill_anchor, cfg, &primary, &mons, primary.scale);
-        let mut isl_s = Surface::new(event_loop, "Lyrics Island", isl_size, isl_pos, true, now);
+        let mut isl_s = Surface::new(event_loop, "Lyrics Island", isl_size, isl_pos, true, None, now);
 
         let mut isl = Island::new(now);
         isl.align = align;
@@ -116,6 +120,8 @@ impl Ui {
             text: Text::new(),
             isl_s,
             set_s: None,
+            upd_s: None,
+            popup: None,
             isl,
             settings,
             bars: Bars::new(now),
@@ -161,7 +167,8 @@ impl Ui {
                 self.primary.x + (self.primary.w as i32 - w as i32) / 2,
                 self.primary.y + (self.primary.h as i32 - h as i32) / 2,
             );
-            self.set_s = Some(Surface::new(event_loop, "Lyrics Island Settings", (w, h), pos, false, now));
+            let min = Some((settings::MIN_W, settings::MIN_H));
+            self.set_s = Some(Surface::new(event_loop, "Lyrics Island Settings", (w, h), pos, false, min, now));
         }
         if let Some(s) = self.set_s.as_mut() {
             s.show_immediate();
@@ -206,7 +213,44 @@ impl Ui {
         }
         self.system_light = light;
         self.isl_s.redraw();
-        if let Some(s) = self.set_s.as_mut() {
+        for s in [self.set_s.as_mut(), self.upd_s.as_mut()].into_iter().flatten() {
+            s.redraw();
+        }
+    }
+
+    /// Pops up the update window for `version`; `direct` = its release file installs from here.
+    pub fn show_update(&mut self, event_loop: &ActiveEventLoop, version: &str, direct: bool) {
+        if self.popup.as_ref().is_none_or(|p| p.version != version && !p.busy()) {
+            self.popup = Some(Popup::new(version, direct));
+        }
+        if self.upd_s.is_none() {
+            let scale = self.primary.scale;
+            let (w, h) = ((popup::W as f64 * scale).round() as u32, (popup::H as f64 * scale).round() as u32);
+            let pos = (
+                self.primary.x + (self.primary.w as i32 - w as i32) / 2,
+                self.primary.y + (self.primary.h as i32 - h as i32) / 3,
+            );
+            let s = Surface::new(event_loop, "Lyrics Island Update", (w, h), pos, false, None, Instant::now());
+            s.window.set_resizable(false);
+            self.upd_s = Some(s);
+        }
+        if let Some(s) = self.upd_s.as_mut() {
+            s.show_immediate();
+            s.window.focus_window();
+        }
+    }
+
+    pub fn update_progress(&mut self, p: &crate::update::Progress) {
+        use crate::update::Progress;
+        let Some(pop) = self.popup.as_mut() else { return };
+        pop.phase = match p {
+            Progress::Bytes(got, total) => Phase::Downloading(*got, *total),
+            Progress::Installing => Phase::Installing,
+            Progress::Opened => Phase::Opened,
+            Progress::Failed(e) => Phase::Failed(e.clone()),
+            Progress::Restart(_) | Progress::Exit => return,
+        };
+        if let Some(s) = self.upd_s.as_mut() {
             s.redraw();
         }
     }
@@ -306,6 +350,8 @@ impl Ui {
             WindowKind::Island
         } else if self.set_s.as_ref().is_some_and(|s| s.window.id() == id) {
             return self.settings_window_event(event);
+        } else if self.upd_s.as_ref().is_some_and(|s| s.window.id() == id) {
+            return self.popup_window_event(event);
         } else {
             return out;
         };
@@ -563,6 +609,82 @@ impl Ui {
         out
     }
 
+    fn popup_window_event(&mut self, event: WindowEvent) -> Vec<UiAction> {
+        let mut out = Vec::new();
+        match event {
+            WindowEvent::RedrawRequested => {
+                self.render_popup();
+                return out;
+            }
+            WindowEvent::ThemeChanged(theme) => {
+                self.set_system_light(system_light(Some(theme)));
+                return out;
+            }
+            _ => {}
+        }
+        let (Some(s), Some(pop)) = (self.upd_s.as_mut(), self.popup.as_mut()) else { return out };
+        let btn = match event {
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                s.redraw();
+                None
+            }
+            WindowEvent::CloseRequested => pop.key_button(&Key::Named(NamedKey::Escape)),
+            WindowEvent::CursorMoved { position, .. } => {
+                s.cursor = position;
+                None
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+                let scale = s.window.scale_factor();
+                let b = pop.button_at((s.cursor.x / scale) as f32, (s.cursor.y / scale) as f32);
+                if b.is_none() {
+                    let _ = s.window.drag_window();
+                }
+                b
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                pop.key_button(&event.logical_key)
+            }
+            _ => None,
+        };
+        match btn {
+            Some(Btn::Later | Btn::Close) => s.hide_immediate(),
+            Some(Btn::Update) => {
+                if pop.direct {
+                    pop.phase = Phase::Downloading(0, 0);
+                    s.redraw();
+                } else {
+                    s.hide_immediate();
+                }
+                out.push(UiAction::UpdateNow);
+            }
+            Some(Btn::Cancel) => {
+                pop.phase = Phase::Ready;
+                s.redraw();
+                out.push(UiAction::UpdateCancel);
+            }
+            None => {}
+        }
+        out
+    }
+
+    fn render_popup(&mut self) {
+        let light = self.is_light();
+        let Ui { upd_s, popup, text, .. } = self;
+        let (Some(s), Some(pop)) = (upd_s.as_mut(), popup.as_mut()) else { return };
+        s.dirty = false;
+        let size = s.window.inner_size();
+        if !s.shown || size.width == 0 || size.height == 0 {
+            return;
+        }
+        if s.pixmap.as_ref().is_none_or(|p| p.width() != size.width || p.height() != size.height) {
+            s.pixmap = Pixmap::new(size.width, size.height);
+        }
+        let Some(pm) = s.pixmap.as_mut() else { return };
+        pm.fill(Color::TRANSPARENT);
+        pop.render(pm, text, s.window.scale_factor() as f32, light);
+        s.presenter.present(&s.window, pm, None);
+    }
+
     fn close_settings(&mut self) {
         if let Some(s) = self.set_s.as_mut() {
             s.hide_immediate();
@@ -642,7 +764,7 @@ impl Ui {
                 s.window.request_redraw();
             }
         }
-        if let Some(s) = self.set_s.as_mut() {
+        for s in [self.set_s.as_mut(), self.upd_s.as_mut()].into_iter().flatten() {
             if s.shown && s.dirty {
                 s.window.request_redraw();
             }
@@ -1210,7 +1332,16 @@ struct Surface {
 }
 
 impl Surface {
-    fn new(el: &ActiveEventLoop, title: &str, size: (u32, u32), pos: (i32, i32), overlay: bool, now: Instant) -> Self {
+    /// `min`: smallest logical size a resizable window may be dragged to.
+    fn new(
+        el: &ActiveEventLoop,
+        title: &str,
+        size: (u32, u32),
+        pos: (i32, i32),
+        overlay: bool,
+        min: Option<(f32, f32)>,
+        now: Instant,
+    ) -> Self {
         let mut attrs = Window::default_attributes()
             .with_title(title)
             .with_decorations(false)
@@ -1221,8 +1352,8 @@ impl Surface {
             .with_window_level(if overlay { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal })
             .with_inner_size(PhysicalSize::new(size.0, size.1))
             .with_position(PhysicalPosition::new(pos.0, pos.1));
-        if !overlay {
-            attrs = attrs.with_min_inner_size(winit::dpi::LogicalSize::new(settings::MIN_W, settings::MIN_H));
+        if let Some((w, h)) = min {
+            attrs = attrs.with_min_inner_size(winit::dpi::LogicalSize::new(w, h));
         }
         #[cfg(windows)]
         if overlay {

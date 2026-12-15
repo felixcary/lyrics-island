@@ -2,6 +2,7 @@
 //   macos-smoke <audio file> <seconds to run>: a stand-in player that publishes a known song with a cover to
 //     macOS Now Playing (MediaRemote), so the app under test has something to follow.
 //   macos-smoke click: clicks where a first-run pill sits (top centre of the main screen) to expand the card.
+//   macos-smoke click-window <w> <h> <dx> <dy>: clicks (dx, dy) inside the on-screen window sized w x h points.
 import AppKit
 import AVFoundation
 import MediaPlayer
@@ -9,20 +10,37 @@ import MediaPlayer
 setvbuf(stdout, nil, _IONBF, 0)
 let args = CommandLine.arguments
 
-if args.count > 1 && args[1] == "click" {
-    // First run places the pill 10 px under the menu bar, centred; aim into its upper half, clear of the
-    // resize band along its bottom edge. CGEvent points are top-left based.
-    _ = NSApplication.shared
-    let screen = NSScreen.main!
-    let x = screen.frame.midX
-    let y = screen.frame.maxY - screen.visibleFrame.maxY + 10 + 12
+func click(_ x: Double, _ y: Double) {
     for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
         CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: .left)?
             .post(tap: .cghidEventTap)
         usleep(80_000)
     }
     print("clicked at", x, y)
+}
+
+if args.count > 1 && args[1] == "click" {
+    // First run places the pill 10 px under the menu bar, centred; aim into its upper half, clear of the
+    // resize band along its bottom edge. CGEvent points are top-left based.
+    _ = NSApplication.shared
+    let screen = NSScreen.main!
+    click(screen.frame.midX, screen.frame.maxY - screen.visibleFrame.maxY + 10 + 12)
     exit(0)
+}
+
+if args.count > 5 && args[1] == "click-window" {
+    let n = args[2...5].map { Double($0) ?? 0 }
+    // Window bounds are readable without screen-recording permission (titles aren't), so match by size.
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    for info in list {
+        guard let dict = info[kCGWindowBounds as String], let r = CGRect(dictionaryRepresentation: dict as! CFDictionary),
+              abs(r.width - n[0]) < 2, abs(r.height - n[1]) < 2 else { continue }
+        print("window of", info[kCGWindowOwnerName as String] ?? "?", "at", r.origin)
+        click(r.minX + n[2], r.minY + n[3])
+        exit(0)
+    }
+    print("no window sized", n[0], "x", n[1])
+    exit(1)
 }
 
 let app = NSApplication.shared

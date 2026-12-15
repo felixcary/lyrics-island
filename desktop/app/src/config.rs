@@ -21,6 +21,8 @@ pub struct Config {
     /// Apps and websites lyrics follow, in priority order; built-ins can only be switched off. All off follows nothing.
     #[serde(deserialize_with = "players_compat")]
     pub players: Vec<PlayerEntry>,
+    /// Newest release Settings already popped up for, so each update is announced once, not at every start.
+    pub update_announced: Option<String>,
 }
 
 impl Default for Config {
@@ -31,6 +33,7 @@ impl Default for Config {
             hotkeys: Hotkeys::default(),
             preferred_player: None,
             players: players::default_entries(),
+            update_announced: None,
         }
     }
 }

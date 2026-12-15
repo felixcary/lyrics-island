@@ -171,6 +171,28 @@ jobs:
           [ "$alive" = 1 ] || { echo "lyrics-island exited during the smoke test"; exit 1; }
           kill "$app"
 
+      # A build that reports 0.0.1 sees the latest release as an update: its popup must download the .dmg with
+      # progress and open it.
+      - name: Smoke test macOS update
+        if: runner.os == 'macOS' && !startsWith(github.ref, 'refs/tags/')
+        run: |
+          perl -0pi -e 's/^version = "[^"]+"/version = "0.0.1"/m' app/Cargo.toml
+          cargo build --release -p lyrics-island
+          git checkout app/Cargo.toml Cargo.lock
+          ./target/release/lyrics-island > smoke/update-app.log 2>&1 &
+          app=$!
+          sleep 15
+          screencapture -x smoke/4-update-popup.png
+          /tmp/np click-window 380 196 290 154 >> smoke/now-playing.log 2>&1
+          sleep 1
+          screencapture -x smoke/5-update-downloading.png
+          sleep 14
+          screencapture -x smoke/6-update-opened.png
+          ls -la ~/Library/Caches/lyrics-island/update/ | tee smoke/update-cache.txt
+          kill "$app" 2>/dev/null || true
+          ls ~/Library/Caches/lyrics-island/update/*.dmg
+          hdiutil info | grep -q "lyrics-island/update/.*macos-arm64.dmg" || { echo "the .dmg wasn't opened"; exit 1; }
+
       - name: Upload smoke test results
         if: always() && runner.os == 'macOS' && !startsWith(github.ref, 'refs/tags/')
         uses: actions/upload-artifact@v4
