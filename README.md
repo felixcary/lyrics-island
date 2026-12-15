@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="desktop/packaging/lyrics-island.svg" alt="Lyrics Island" width="64" valign="middle" /> Lyrics Island
+  <img src="desktop/packaging/lyrics-island.png" alt="Lyrics Island" width="64" valign="middle" /> Lyrics Island
 </h1>
 
 <p align="center">
@@ -451,7 +451,7 @@ glib-compile-schemas schemas/
 | `schemas/` | Settings schema |
 | `desktop/` | Rust desktop app; see [`desktop/README.md`](desktop/README.md) |
 
-To publish a desktop release, bump `version` in `desktop/app/Cargo.toml`, add a `## [x.y.z]` section to `CHANGELOG.md`, and push a matching tag (`git tag v0.3.0 && git push origin v0.3.0`); the `Desktop app` workflow builds every package above and attaches it to the GitHub release, with that changelog section as the release notes.
+To publish a desktop release, bump `version` in `desktop/app/Cargo.toml`, add a `## [x.y.z]` section to `CHANGELOG.md`, and push a matching tag (`git tag v0.4.0 && git push origin v0.4.0`); the `Desktop app` workflow builds every package above and attaches it to the GitHub release, with that changelog section as the release notes.
 
 ## License
 

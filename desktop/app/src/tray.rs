@@ -134,7 +134,7 @@ impl Tray {
         .ok()?;
 
         let icon = TrayIconBuilder::new()
-            .with_icon(Icon::from_rgba(icon_rgba(ICON_SIZE), ICON_SIZE as u32, ICON_SIZE as u32).expect("valid icon"))
+            .with_icon(Icon::from_rgba(icon_rgba(ICON_SIZE), ICON_SIZE, ICON_SIZE).expect("valid icon"))
             .with_tooltip("Lyrics Island")
             .with_menu(Box::new(menu.clone()))
             .build()
@@ -226,28 +226,16 @@ fn offset_label(ms: i64) -> String {
     format!("Current: {ms:+} ms")
 }
 
-const ICON_SIZE: usize = 32;
+/// Panels scale it down to their own size; 64 stays sharp on HiDPI.
+const ICON_SIZE: u32 = 64;
 
-/// White eighth note on a violet disc, antialiased by distance coverage; drawn on a 32-unit grid scaled to `size`.
-pub(crate) fn icon_rgba(size: usize) -> Vec<u8> {
-    let s = size as f32 / 32.0;
-    let cov = |d: f32| (d * s).clamp(0.0, 1.0);
-    let mut px = Vec::with_capacity(size * size * 4);
-    for y in 0..size {
-        for x in 0..size {
-            let (fx, fy) = ((x as f32 + 0.5) / s, (y as f32 + 0.5) / s);
-            let disc = cov(16.0 - (fx - 16.0).hypot(fy - 16.0));
-            let head = cov(4.0 - (fx - 13.5).hypot(fy - 21.5));
-            let stem = ((15.5..17.5).contains(&fx) && (8.0..21.5).contains(&fy)) as u8 as f32;
-            let flag = ((17.5..22.0).contains(&fx) && (8.0..11.0).contains(&fy)) as u8 as f32;
-            let note = head.max(stem).max(flag);
-            for bg in [0x7c, 0x4d, 0xff] {
-                px.push((bg as f32 + (255.0 - bg as f32) * note).round() as u8);
-            }
-            px.push((disc * 255.0).round() as u8);
-        }
-    }
-    px
+/// The app icon, 512 px with a transparent background (also installed by the packages).
+pub(crate) const ICON_PNG: &[u8] = include_bytes!("../../packaging/lyrics-island.png");
+
+/// The app icon as straight RGBA, `size` px square.
+fn icon_rgba(size: u32) -> Vec<u8> {
+    let img = image::load_from_memory_with_format(ICON_PNG, image::ImageFormat::Png).expect("bundled icon decodes");
+    img.resize_exact(size, size, image::imageops::FilterType::Lanczos3).into_rgba8().into_raw()
 }
 
 #[cfg(test)]
@@ -277,5 +265,14 @@ mod tests {
         assert_eq!(action("open-config"), Some(Action::OpenConfig));
         assert_eq!(action("quit"), Some(Action::Quit));
         assert_eq!(action("unknown"), None);
+    }
+
+    #[test]
+    fn icon_has_a_transparent_background() {
+        let px = icon_rgba(ICON_SIZE);
+        let alpha = |x: u32, y: u32| px[((y * ICON_SIZE + x) * 4 + 3) as usize];
+        assert_eq!(px.len(), (ICON_SIZE * ICON_SIZE * 4) as usize);
+        assert_eq!(alpha(0, 0), 0, "corners show the panel through");
+        assert_eq!(alpha(ICON_SIZE / 2, ICON_SIZE / 2), 255);
     }
 }

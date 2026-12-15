@@ -18,8 +18,8 @@ contents:
     dst: /usr/share/applications/lyrics-island.desktop
     file_info:
       mode: 0644
-  - src: packaging/lyrics-island.svg
-    dst: /usr/share/icons/hicolor/scalable/apps/lyrics-island.svg
+  - src: packaging/lyrics-island.png
+    dst: /usr/share/icons/hicolor/512x512/apps/lyrics-island.png
     file_info:
       mode: 0644
 overrides:

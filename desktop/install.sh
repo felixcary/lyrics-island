@@ -12,10 +12,12 @@ DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
 
 BIN_DEST="$BIN_DIR/lyrics-island"
 DESKTOP_DEST="$DATA_DIR/applications/lyrics-island.desktop"
-ICON_DEST="$DATA_DIR/icons/hicolor/scalable/apps/lyrics-island.svg"
+ICON_DEST="$DATA_DIR/icons/hicolor/512x512/apps/lyrics-island.png"
+# The icon older versions installed; left behind, icon themes would prefer it over the PNG.
+OLD_ICON="$DATA_DIR/icons/hicolor/scalable/apps/lyrics-island.svg"
 
 if [ "${1:-}" = "--uninstall" ]; then
-    rm -f "$BIN_DEST" "$DESKTOP_DEST" "$ICON_DEST"
+    rm -f "$BIN_DEST" "$DESKTOP_DEST" "$ICON_DEST" "$OLD_ICON"
     exit 0
 fi
 
@@ -36,10 +38,11 @@ fi
 mkdir -p \
     "$BIN_DIR" \
     "$DATA_DIR/applications" \
-    "$DATA_DIR/icons/hicolor/scalable/apps"
+    "$DATA_DIR/icons/hicolor/512x512/apps"
 
 install -m 0755 "$BIN_SRC" "$BIN_DEST"
-install -m 0644 "$SCRIPT_DIR/packaging/lyrics-island.svg" "$ICON_DEST"
+install -m 0644 "$SCRIPT_DIR/packaging/lyrics-island.png" "$ICON_DEST"
+rm -f "$OLD_ICON"
 
 case "$BIN_DEST" in
     *[[:space:]]*)

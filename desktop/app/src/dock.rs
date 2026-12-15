@@ -132,15 +132,9 @@ mod mac {
         // AppKit caches which optional delegate methods exist when the delegate is assigned.
         app.setDelegate(Some(&delegate));
 
-        // The bundle ships no .icns; without this the Dock shows a generic executable icon.
-        const SIZE: u32 = 256;
-        let mut png = Vec::new();
-        let encoded = image::RgbaImage::from_raw(SIZE, SIZE, crate::tray::icon_rgba(SIZE as usize))
-            .map(|img| img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png));
-        if let Some(Ok(())) = encoded {
-            if let Some(img) = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&png)) {
-                unsafe { app.setApplicationIconImage(Some(&img)) };
-            }
+        // The bundle's .icns covers Finder; this also covers a bare binary run outside the bundle.
+        if let Some(img) = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(crate::tray::ICON_PNG)) {
+            unsafe { app.setApplicationIconImage(Some(&img)) };
         }
     }
 

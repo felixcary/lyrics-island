@@ -2,11 +2,19 @@
 
 Changes to the Lyrics Island desktop app. Each release on GitHub uses its section below as the release notes; releases up to 0.2.1 are described on the [releases page](https://github.com/yoelngl/lyrics-island/releases).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-15
 
-- Pointing at the pill shows previous, play/pause and next bubbles below it (above it when the pill sits low on the screen), flush with its left edge, centred or flush with its right edge to match the pill's side. They wear the pill's glass and hide while the card is open.
+### Updates
+- A new release opens an **Update available** popup (once per version; reopen it from the tray or Settings → About). **Update now** downloads the right file from GitHub with a live progress bar and installs it: Linux packages through a password prompt, the AppImage or a home-folder install in place, then the app restarts; Windows runs Setup; macOS opens the disk image.
+- Windows no longer updates silently in the background; it uses the same popup.
+- A failed update check (offline at login, GitHub busy) tries again after 15 minutes instead of a day.
+
+### Lyrics pill
+- Pointing at the pill shows previous, play/pause and next bubbles below it (above it when the pill sits low on the screen), lined up with the pill's side. They wear the pill's glass and hide while the card is open.
 - Between lyrics, and for songs without lyrics, the pill shows the song title with the artist in a smaller gray row under it, also on a one-row pill.
-- A new release opens an **Update available** popup (once per version). **Update now** downloads the right file from GitHub with a live progress bar and installs it: Linux packages through a password prompt, the AppImage or a home-folder install in place, then the app restarts; Windows runs Setup; macOS opens the disk image. Windows no longer updates silently in the background.
+
+### App
+- New app icon: a glass tile with an island, a sunset and a music note, in the app menu, tray, Dock, Start menu and installers.
 - Fixed: launch at login could stay on but start nothing after the app moved (for example switching from `install.sh` to the `.deb`); the login entry now follows the app.
 
 ## [0.3.0] - 2026-12-14
