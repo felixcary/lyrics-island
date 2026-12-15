@@ -246,7 +246,10 @@ jobs:
           Start-Process "$env:LOCALAPPDATA\Programs\Lyrics Island\lyrics-island.exe"
 
           $h = [IntPtr]::Zero
-          for ($i = 0; $i -lt 40 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $h = [W]::FindWindow($null, 'Lyrics Island Update') }
+          # [NullString]: PowerShell would pass $null as "" and look for a window class named "".
+          for ($i = 0; $i -lt 40 -and $h -eq [IntPtr]::Zero; $i++) {
+            Start-Sleep 1; $h = [W]::FindWindow([NullString]::Value, 'Lyrics Island Update')
+          }
           Start-Sleep 2
           Shot '1-update-popup'
           if ($h -eq [IntPtr]::Zero) { throw 'no update popup' }
