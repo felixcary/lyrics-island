@@ -664,10 +664,13 @@ function initDownloads() {
   const os = detectOS();
   const state = document.getElementById("dl-state");
   const heroBtn = document.getElementById("hero-dl");
+  const floatBtn = document.getElementById("float-dl");
   if (os) {
     document.querySelector(`.dl[data-os="${os}"]`)?.classList.add("mine");
-    heroBtn.textContent = `Download free for ${OS[os].label}`;
+    heroBtn.textContent = floatBtn.textContent = `Download free for ${OS[os].label}`;
   }
+  // The hero's button floats in while the footer is on screen.
+  new IntersectionObserver(([e]) => floatBtn.classList.toggle("on", e.isIntersecting)).observe(document.querySelector(".foot"));
 
   const load = () => {
     state.textContent = "Getting the latest version…";

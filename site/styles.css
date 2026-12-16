@@ -98,6 +98,11 @@ h1, h2, h3 { font-family: var(--display); font-weight: 800; margin: 0; letter-sp
   -webkit-backdrop-filter: blur(16px) saturate(1.6); backdrop-filter: blur(16px) saturate(1.6);
   border: 0; cursor: pointer; transition: transform .15s ease;
 }
+.float-dl { position: fixed; z-index: 19; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); translate: -50% 0; white-space: nowrap;
+  box-shadow: 0 16px 40px -12px rgba(255, 122, 61, .65); opacity: 0; visibility: hidden; transform: translateY(40px) scale(.9);
+  transition: opacity .2s, transform .3s, visibility 0s .3s; }
+.float-dl.on { opacity: 1; visibility: visible; transform: none; transition: opacity .25s, transform .55s cubic-bezier(.34, 1.6, .64, 1), visibility 0s; }
+@media (prefers-reduced-motion: reduce) { .float-dl, .float-dl.on { transform: none; transition: opacity .2s, visibility 0s; } }
 .btn:hover { transform: translateY(-1px); }
 .btn:active { transform: scale(.98); }
 .btn-accent {
