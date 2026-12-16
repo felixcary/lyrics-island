@@ -98,11 +98,6 @@ h1, h2, h3 { font-family: var(--display); font-weight: 800; margin: 0; letter-sp
   -webkit-backdrop-filter: blur(16px) saturate(1.6); backdrop-filter: blur(16px) saturate(1.6);
   border: 0; cursor: pointer; transition: transform .15s ease;
 }
-.float-dl { position: fixed; z-index: 19; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); translate: -50% 0; white-space: nowrap;
-  box-shadow: 0 16px 40px -12px rgba(255, 122, 61, .65); opacity: 0; visibility: hidden; transform: translateY(40px) scale(.9);
-  transition: opacity .2s, transform .3s, visibility 0s .3s; }
-.float-dl.on { opacity: 1; visibility: visible; transform: none; transition: opacity .25s, transform .55s cubic-bezier(.34, 1.6, .64, 1), visibility 0s; }
-@media (prefers-reduced-motion: reduce) { .float-dl, .float-dl.on { transform: none; transition: opacity .2s, visibility 0s; } }
 .btn:hover { transform: translateY(-1px); }
 .btn:active { transform: scale(.98); }
 .btn-accent {
@@ -406,6 +401,12 @@ details:not(.more) { border-bottom: 1px solid var(--line); }
 .qa details[open] summary::before { rotate: 45deg; }
 .qa details p { padding: 0 0 20px 40px; color: var(--muted); }
 @media (max-width: 900px) { .faq { grid-template-columns: minmax(0, 1fr); gap: 20px; } .faq h2 { position: static; } }
+
+/* Closing call to download, under the questions */
+.end-cta { width: var(--wrap); margin: 120px auto 0; text-align: center; }
+.end-cta h2 { font-size: clamp(40px, 7vw, 84px); }
+.end-cta > p:not(.fine) { margin: 12px 0 28px; font-size: 20px; }
+.end-cta .fine { margin-top: 16px; }
 
 /* Footer */
 .foot { margin-top: 140px; background: #10172E; color: #F3F1EA; padding-top: 48px; overflow: hidden; border-top: 1px solid var(--line); }

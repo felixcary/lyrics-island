@@ -497,14 +497,23 @@ function initDemo() {
     if (!drag) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.on && Math.hypot(dx, dy) < DRAG_PX) return;
-    if (!drag.on) G?.killTweensOf(demo, "left,top"); // an anchoring ease still running would fight the pointer
+    if (!drag.on) {
+      // Stop any anchoring ease still running, and start from where the pill is now (not where it was at
+      // pointerdown), so the pill never leaps when the drag begins.
+      G?.killTweensOf(demo, "left,top");
+      drag.left = demo.offsetLeft - dx; drag.top = demo.offsetTop - dy;
+    }
     drag.on = true; dragged = true; root.classList.add("li-grabbing");
     const w = pill.offsetWidth, h = demo.offsetHeight;
     demo.style.left = `${Math.max(EDGE, Math.min(drag.left + dx, sceneW() - EDGE - w))}px`;
     demo.style.top = `${Math.max(EDGE, Math.min(drag.top + dy, sceneH() - EDGE - h))}px`;
   });
-  pill.addEventListener("pointerup", () => {
-    if (drag?.on) {
+  const endDrag = () => {
+    const was = drag?.on;
+    drag = null; root.classList.remove("li-grabbing");
+    // drag is cleared first: fit() leaves the position alone while a drag is held, and the drop must re-anchor it
+    // (otherwise flipping to grow upward would shift the pill by the bubbles' row).
+    if (was) {
       moved = true;
       const left = demo.offsetLeft, w = pill.offsetWidth, cx = left + w / 2;
       const pillTop = demo.offsetTop + pillOffset(), h = pill.offsetHeight;
@@ -519,9 +528,10 @@ function initDemo() {
       if (up) demo.dataset.up = ""; else delete demo.dataset.up;
       fit(true);
     }
-    drag = null; root.classList.remove("li-grabbing");
     setTimeout(() => { dragged = false; }, 0); // only the click that ends this drag is ignored
-  });
+  };
+  pill.addEventListener("pointerup", endDrag);
+  pill.addEventListener("pointercancel", endDrag);
   pill.addEventListener("click", (e) => { if (dragged) { e.preventDefault(); dragged = false; return; } open(); });
 
   // Resize band: dragging the growing edge away from the pill adds a row per 16 px (one side row at 11 pt), 1 to 2.
@@ -664,13 +674,10 @@ function initDownloads() {
   const os = detectOS();
   const state = document.getElementById("dl-state");
   const heroBtn = document.getElementById("hero-dl");
-  const floatBtn = document.getElementById("float-dl");
   if (os) {
     document.querySelector(`.dl[data-os="${os}"]`)?.classList.add("mine");
-    heroBtn.textContent = floatBtn.textContent = `Download free for ${OS[os].label}`;
+    heroBtn.textContent = document.getElementById("end-dl").textContent = `Download free for ${OS[os].label}`;
   }
-  // The hero's button floats in while the footer is on screen.
-  new IntersectionObserver(([e]) => floatBtn.classList.toggle("on", e.isIntersecting)).observe(document.querySelector(".foot"));
 
   const load = () => {
     state.textContent = "Getting the latest version…";
