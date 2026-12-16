@@ -46,7 +46,12 @@ function initTheme() {
 function initMenu() {
   const nav = document.getElementById("nav");
   const btn = nav.querySelector(".menu-btn");
-  const set = (open) => { nav.classList.toggle("open", open); btn.setAttribute("aria-expanded", String(open)); btn.textContent = open ? "Close" : "Menu"; };
+  const set = (open) => {
+    nav.classList.toggle("open", open); btn.setAttribute("aria-expanded", String(open)); btn.textContent = open ? "Close" : "Menu";
+    // The page behind the open menu doesn't scroll (CSS for touch, Lenis for wheel; see initSmoothScroll).
+    document.documentElement.classList.toggle("menu-open", open);
+    document.dispatchEvent(new CustomEvent("menutoggle", { detail: open }));
+  };
   btn.addEventListener("click", () => set(!nav.classList.contains("open")));
   // A tap outside the panel closes it.
   document.addEventListener("pointerdown", (e) => { if (nav.classList.contains("open") && !nav.contains(e.target)) set(false); });
@@ -160,6 +165,7 @@ function initSmoothScroll() {
   lenis.on("scroll", ScrollTrigger.update);
   gsap.ticker.add((time) => lenis.raf(time * 1000));
   gsap.ticker.lagSmoothing(0);
+  document.addEventListener("menutoggle", (e) => (e.detail ? lenis.stop() : lenis.start()));
 }
 
 // Fluid backdrop behind the glass: one tiny fragment shader per canvas, rendered at half resolution every frame,
