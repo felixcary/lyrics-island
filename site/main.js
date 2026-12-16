@@ -187,8 +187,10 @@ function initFluid() {
   const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   const views = [];
   for (const canvas of canvases) {
-    const gl = canvas.getContext("webgl", { antialias: false, depth: false, alpha: false, powerPreference: "low-power" });
-    if (!gl) continue; // the host's CSS gradient stays visible
+    // failIfMajorPerformanceCaveat: no WebGL when it would run on the CPU (software rendering on old or virtual
+    // machines), where the shader would stall the page; the host's CSS gradient stays visible instead.
+    const gl = canvas.getContext("webgl", { antialias: false, depth: false, alpha: false, powerPreference: "low-power", failIfMajorPerformanceCaveat: true });
+    if (!gl) continue;
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
     const prog = gl.createProgram();
     gl.attachShader(prog, sh(gl.VERTEX_SHADER, "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}"));
@@ -209,19 +211,24 @@ function initFluid() {
     const pal = (isDark() ? FLUID_DARK : FLUID_LIGHT).map(rgb);
     for (const v of views) ["c0", "c1", "c2", "c3"].forEach((n, i) => v.gl.uniform3fv(v.u[n], pal[i]));
   };
-  const size = (v) => {
+  // Sized on resize only, never per frame (reading layout every frame forces a reflow).
+  const size = (v, cw, ch) => {
     const s = 0.5; // the glass blurs it anyway, so half resolution is plenty
-    const w = Math.max(1, Math.round(v.canvas.clientWidth * s)), h = Math.max(1, Math.round(v.canvas.clientHeight * s));
+    const w = Math.max(1, Math.round(cw * s)), h = Math.max(1, Math.round(ch * s));
     if (v.canvas.width !== w || v.canvas.height !== h) { v.canvas.width = w; v.canvas.height = h; v.gl.viewport(0, 0, w, h); }
     v.gl.uniform2f(v.u.r, w, h);
   };
-  const draw = (v, time) => { size(v); v.gl.uniform1f(v.u.t, v.seed + time / 1000); v.gl.drawArrays(v.gl.TRIANGLES, 0, 3); };
+  const draw = (v, time) => { v.gl.uniform1f(v.u.t, v.seed + time / 1000); v.gl.drawArrays(v.gl.TRIANGLES, 0, 3); };
+  views.forEach((v) => size(v, v.canvas.clientWidth, v.canvas.clientHeight));
+  const ro = new ResizeObserver((es) => {
+    for (const e of es) { const v = views.find((x) => x.canvas === e.target); if (v) { size(v, e.contentRect.width, e.contentRect.height); draw(v, performance.now()); } }
+  });
+  views.forEach((v) => ro.observe(v.canvas));
 
   setColours();
   views.forEach((v) => draw(v, 0));
   document.addEventListener("themechange", () => { setColours(); views.forEach((v) => draw(v, performance.now())); });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { setColours(); views.forEach((v) => draw(v, performance.now())); });
-  addEventListener("resize", () => views.forEach((v) => draw(v, performance.now())));
   if (reduceMotion()) return; // one still frame
 
   const io = new IntersectionObserver((entries) => {

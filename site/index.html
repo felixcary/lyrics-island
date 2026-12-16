@@ -119,7 +119,7 @@
     <div class="desk" id="stage">
       <div class="demo" id="demo" data-align="center">
         <div class="pillwrap">
-          <button class="pill appglass" id="pill" type="button" aria-expanded="false" aria-controls="card" aria-label="Lyrics Island demo. Click to see more, or drag it anywhere.">
+          <button class="pill appglass" id="pill" type="button" aria-expanded="false" aria-controls="card" aria-describedby="pill-help">
             <span class="art" aria-hidden="true"></span>
             <span class="lines" id="pill-lines">
               <span class="cur" id="pill-cur"></span>
@@ -127,6 +127,7 @@
             </span>
             <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
           </button>
+          <span class="sr-only" id="pill-help">Lyrics Island demo. Click to see more, or drag it anywhere.</span>
           <div class="grip" id="grip" role="slider" tabindex="0" aria-label="Lyric rows" aria-valuemin="1" aria-valuemax="2" aria-valuenow="2" aria-valuetext="2 rows, current and next line"></div>
         </div>
         <div class="bubbles" role="group" aria-label="Demo playback controls">
