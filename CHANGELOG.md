@@ -2,6 +2,19 @@
 
 Changes to the Lyrics Island desktop app. Each release on GitHub uses its section below as the release notes; releases up to 0.2.1 are described on the [releases page](https://github.com/yoelngl/lyrics-island/releases).
 
+## [0.4.1] - 2026-12-16
+
+### Placement
+- The island stays clear of the taskbar on Windows and of the menu bar and Dock on macOS, like it already did of panels on Linux. An island saved under one of them moves up into view.
+- **Reset placement** puts the island back at the top centre of the main screen: from the right-click menu or the new `Ctrl+Alt+R` shortcut (change it in Settings).
+
+### Updates
+- The **Update available** popup now opens each time you start the app, and when you open it again while it runs (Start menu or taskbar search, app menu, Spotlight, the Dock), not only once per version.
+- **Download update** in Settings → About downloads and installs right there, without the popup: the row shows the progress and a progress bar, and the button cancels while it downloads.
+
+### Right-click menu
+- Rows light up under the pointer, and have softly rounded corners instead of pill ends.
+
 ## [0.4.0] - 2026-12-15
 
 ### Updates
