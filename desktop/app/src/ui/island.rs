@@ -810,7 +810,9 @@ impl Island {
         let (s, now) = (c.scale, c.now);
         let win_size = (pm.width(), pm.height());
         let (ox, oy, w, h) = self.shape_rect(win_size, s, c.anchor_x, c.expand_up, now);
-        let corner = if self.menu { MENU_ROW_R + MENU_PAD } else { 30.0 };
+        // The menu panel's corner is concentric with its rows, but never below the pill's own half-height, so the
+        // pill keeps its round ends while the menu opens and closes around it.
+        let corner = if self.menu { (MENU_ROW_R + MENU_PAD).max(self.pill_h / 2.0) } else { 30.0 };
         let radius = (h / 2.0).min(corner * s);
         let Some(shape) = rrect(ox, oy, w, h, radius) else { return };
         let pal = Palette::for_theme(c.light, c.art_frost.is_some());
