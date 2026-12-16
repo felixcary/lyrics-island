@@ -50,7 +50,9 @@ The Windows installer is built from `packaging/lyrics-island.iss` with [Inno Set
 
 ## Updates
 
-At start and then once a day the app asks the GitHub API for the latest release (`api.github.com/repos/yoelngl/lyrics-island/releases/latest`; no other data is sent). When it's newer than the running version, an **Update available** popup opens (once per version; reopen it from the tray's **Update available: \<version\>…** or Settings → About → **Download update**).
+At start and then once a day the app asks the GitHub API for the latest release (`api.github.com/repos/yoelngl/lyrics-island/releases/latest`; no other data is sent). When it's newer than the running version, an **Update available** popup opens: at every start of the app, whenever you open the app again while it runs (Start menu or taskbar search, app menu, Spotlight, the Dock), and again for each newer release. The tray's **Update available: \<version\>…** reopens it.
+
+In Settings → About, **Download update** downloads and installs right there, without the popup: the row shows the status and a progress bar, and the button becomes **Cancel** while it downloads.
 
 **Update now** downloads the release file for your install straight from GitHub, with a live progress bar, into the cache folder (`~/.cache/lyrics-island/update/`, `%LOCALAPPDATA%\lyrics-island\update\`, `~/Library/Caches/lyrics-island/update/`), then installs it:
 
@@ -90,7 +92,7 @@ The file is created with defaults on first start, and **Open config file** in th
 | `ui.island_rows` | `1` | Lyric lines the collapsed island shows (1 or 2): the current line, then the next. One line while the song has no lyrics |
 | `ui.offset_ms` | `0` | Added to the playback position in ms (−30000 to 30000). Positive values show lines earlier |
 | `ui.karaoke` | `true` | Word-by-word highlight |
-| `ui.island_pos` | `null` | Island position as `[x, y]` in physical pixels; `null` = top centre |
+| `ui.island_pos` | `null` | Island position as `[x, y]` in physical pixels; `null` = top centre. The island always stays inside the screen's work area, clear of the taskbar, panels, the menu bar and the Dock |
 | `preferred_player` | `null` | Pinned player ID (MPRIS bus name, GSMTC app ID or macOS bundle ID); `null` picks automatically |
 | `lrc_dirs` | `[]` | Folders searched for `.lrc` files (see below) |
 | `hotkeys.*` | see below | Key combinations; an empty string disables one |
@@ -109,12 +111,15 @@ For a local audio file the app first looks for an `.lrc` file with the same name
 | `offset_earlier` | `Ctrl+Alt+Left` | Show lines 250 ms earlier (offset +250 ms) |
 | `offset_later` | `Ctrl+Alt+Right` | Show lines 250 ms later (offset −250 ms) |
 | `offset_reset` | `Ctrl+Alt+0` | Offset back to 0 |
+| `reset_placement` | `Ctrl+Alt+R` | Move the island back to the top centre of the main screen |
 
 Shortcuts can be recorded interactively in **Settings...** or edited in `config.json`, and changes apply immediately without restarting. Modifiers are `Ctrl`, `Alt` (`Option`), `Shift` and `Super` (`Cmd`); keys are names such as `A`, `0`, `F5`, `Space`, `Left`. Non-function keys require at least one modifier. A combination that doesn't parse or is already taken by another app is skipped.
 
 ## Tray
 
 The tray (menu bar on macOS) icon menu has: Settings..., Show island, Click-through, Karaoke highlight, Theme (System, Dark, Light), Player (automatic selection or a specific active player), Lyrics offset (earlier, later, Reset, and the current value), Reset window positions, Launch at login, Open config file and Quit.
+
+Right-click the island for Hide lyrics, Lock position, Click-through, Karaoke highlight, Reset placement, Settings… and Quit.
 
 ## Platform notes
 

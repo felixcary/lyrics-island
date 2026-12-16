@@ -17,7 +17,7 @@
   A frosted-glass pill that follows whatever you're playing and lights up every word as it's sung. Live in the GNOME top bar, or float it anywhere on Linux, Windows and macOS.
 </p>
 
-<h3 align="center"><a href="https://github.com/yoelngl/lyrics-island/releases/latest">Download the desktop app</a> &nbsp;·&nbsp; <a href="#linux-gnome-shell-extension">Install the GNOME extension →</a></h3>
+<h3 align="center"><a href="https://lyrics.yoelngl.com">Website</a> &nbsp;·&nbsp; <a href="https://github.com/yoelngl/lyrics-island/releases/latest">Download the desktop app</a> &nbsp;·&nbsp; <a href="#linux-gnome-shell-extension">Install the GNOME extension →</a></h3>
 
 <p align="center">
   <img src="docs/media/desktop-app-demo.gif" alt="Desktop app in liquid glass: expanding the island, seeking, skipping a track, switching the Settings window between light and dark, and dragging the island" width="640" />
@@ -47,7 +47,7 @@ Lyrics with word timing light up as they're sung; line-synced lyrics follow line
 
 ### Drag It Anywhere
 
-The island goes wherever you drop it, and remembers the spot. Lock the position from the right-click menu once it's where you want it.
+The island goes wherever you drop it, and remembers the spot, always clear of the taskbar, panels, the menu bar and the Dock. Lock the position from the right-click menu once it's where you want it, or send it back to the top centre with **Reset placement** (right-click menu or `Ctrl+Alt+R`).
 
 [Full-quality video](docs/media/drag-demo.mp4)
 
@@ -128,11 +128,11 @@ The extension has its own preferences window: theme, karaoke, width, font size, 
 
 **Also in the box:**
 
-- **[Global hotkeys](#desktop-app-usage)**: show or hide the island, play/pause, and shift the lyric timing without touching the mouse.
+- **[Global hotkeys](#desktop-app-usage)**: show or hide the island, play/pause, shift the lyric timing and reset its placement without touching the mouse.
 - **[Local `.lrc` files](desktop/README.md#local-lyrics)**: point it at your lyrics folders; Enhanced LRC word tags get karaoke too.
 - **[Browser tabs](#players)**: YouTube Music, SoundCloud, Spotify and Apple Music in a browser are recognised by window title, even in a background tab.
 - **Click-through**: the island ignores the mouse so it never gets in the way.
-- **[Updates](desktop/README.md#updates)**: a popup tells you when a new release is out and installs it in one click, with live download progress.
+- **[Updates](desktop/README.md#updates)**: when a new release is out, a popup offers it each time you start or open the app, and installs it in one click with live download progress. In Settings it downloads right on the About row.
 - **Launch at login**, **single instance**, and a **lyrics cache** so repeat plays load instantly.
 
 Captured on Ubuntu 24.04 (GNOME Shell 46, X11) with a demo player; lyrics come from the live sources.
@@ -180,7 +180,8 @@ Word-timed results win over line-timed ones; without synced lyrics the island sh
 
 ### Desktop app — Linux, Windows, macOS
 
-- **[Download from the latest release](https://github.com/yoelngl/lyrics-island/releases/latest)**
+- **[Download from the website](https://lyrics.yoelngl.com/#download)**, which picks the right file for your computer
+- Or **[from the latest release](https://github.com/yoelngl/lyrics-island/releases/latest)** on GitHub
 - Or grab a v0.1.0 build directly: [Windows (.exe)](https://github.com/yoelngl/lyrics-island/releases/download/v0.1.0/lyrics-island-0.1.0-windows-x86_64.exe) · [macOS Apple Silicon (.dmg)](https://github.com/yoelngl/lyrics-island/releases/download/v0.1.0/Lyrics-Island-0.1.0-macos-arm64.dmg) · [Debian/Ubuntu (.deb)](https://github.com/yoelngl/lyrics-island/releases/download/v0.1.0/lyrics-island_0.1.0_amd64.deb) · [Fedora/openSUSE (.rpm)](https://github.com/yoelngl/lyrics-island/releases/download/v0.1.0/lyrics-island-0.1.0-1.x86_64.rpm) · [Arch (.pkg.tar.zst)](https://github.com/yoelngl/lyrics-island/releases/download/v0.1.0/lyrics-island-0.1.0-1-x86_64.pkg.tar.zst) · [AppImage](https://github.com/yoelngl/lyrics-island/releases/download/v0.1.0/Lyrics_Island-0.1.0-x86_64.AppImage) · [All builds](https://github.com/yoelngl/lyrics-island/releases/latest)
 
 ### GNOME Shell extension — GNOME 45, 46, 47
@@ -213,7 +214,7 @@ Windows 10 or 11, 64-bit. No administrator rights needed.
 
 Any player that shows up in the Windows volume / media flyout works (Spotify, browsers, Apple Music, Pear Desktop and so on).
 
-**Updates:** the installed app checks GitHub for a new release when it starts and once a day. When there is one, a popup offers **Update now**: it downloads the new Setup with a progress bar and installs it, then reopens the app.
+**Updates:** the installed app checks GitHub for a new release when it starts and once a day. When there is one, a popup offers **Update now** each time you start the app or open it again from Start or the taskbar search: it downloads the new Setup with a progress bar and installs it, then reopens the app.
 
 **Uninstall:** **Settings → Apps → Installed apps → Lyrics Island → Uninstall**. This also removes the Start menu entry and **Launch at login**. Settings (`%APPDATA%\lyrics-island\`) and the lyrics cache (`%LOCALAPPDATA%\lyrics-island\`) are kept; delete them by hand if you like.
 
@@ -365,7 +366,7 @@ The app is `target/release/lyrics-island` (`lyrics-island.exe` on Windows).
 
 ## Desktop app usage
 
-Point at the island for previous, play/pause and next buttons beside it (above it when it sits low on the screen). Click it to expand it: album art, previous/current/next lines, a seekable progress bar and playback buttons. Right-click it for Hide lyrics, Lock position, Click-through, Karaoke highlight, Settings and Quit. Default hotkeys:
+Point at the island for previous, play/pause and next buttons beside it (above it when it sits low on the screen). Click it to expand it: album art, previous/current/next lines, a seekable progress bar and playback buttons. Right-click it for Hide lyrics, Lock position, Click-through, Karaoke highlight, Reset placement, Settings and Quit. Default hotkeys:
 
 | Hotkey | Action |
 |---|---|
@@ -374,6 +375,7 @@ Point at the island for previous, play/pause and next buttons beside it (above i
 | `Ctrl+Alt+P` | Play or pause |
 | `Ctrl+Alt+Left` / `Right` | Lyrics 250 ms earlier / later |
 | `Ctrl+Alt+0` | Reset the lyrics offset |
+| `Ctrl+Alt+R` | Reset the island's placement (top centre of the main screen) |
 
 On macOS `Alt` is `Option`. Settings, config keys, local `.lrc` lyrics and platform details are in [`desktop/README.md`](desktop/README.md).
 
@@ -450,8 +452,20 @@ glib-compile-schemas schemas/
 | `prefs.js` | Preferences window |
 | `schemas/` | Settings schema |
 | `desktop/` | Rust desktop app; see [`desktop/README.md`](desktop/README.md) |
+| `site/` | The website, [lyrics.yoelngl.com](https://lyrics.yoelngl.com): static HTML, CSS and JS in English and Indonesian, with a demo of the island and the tour video (`site/video/`, rendered from the app's own renderer) |
 
 To publish a desktop release, bump `version` in `desktop/app/Cargo.toml`, add a `## [x.y.z]` section to `CHANGELOG.md`, and push a matching tag (`git tag v0.4.0 && git push origin v0.4.0`); the `Desktop app` workflow builds every package above and attaches it to the GitHub release, with that changelog section as the release notes.
+
+### Website
+
+```sh
+cd site
+python3 -m http.server 8765                          # preview the sources at http://127.0.0.1:8765
+SITE_URL=https://lyrics.yoelngl.com/ ./build.sh      # minified copy in site/dist/, with canonical link and sitemap
+rsync -az --delete --chmod=D755,F644 dist/ ubuntu@43.157.251.187:/var/www/lyrics/
+```
+
+`site/video/render.sh frames` re-renders the tour (needs Node, ffmpeg and Rust).
 
 ## License
 
