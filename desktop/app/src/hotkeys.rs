@@ -323,13 +323,14 @@ mod wayland_portal {
     const PATH: &str = "/org/freedesktop/portal/desktop";
     const IFACE: &str = "org.freedesktop.portal.GlobalShortcuts";
 
-    const LABELS: [&str; 6] = [
+    const LABELS: [&str; 7] = [
         "Show or hide island",
         "Toggle click-through",
         "Play or pause",
         "Show lyrics 250 ms earlier",
         "Show lyrics 250 ms later",
         "Reset lyrics offset",
+        "Reset island placement",
     ];
 
     pub fn spawn(initial: config::Hotkeys, proxy: EventLoopProxy<AppEvent>) -> Option<Sender<config::Hotkeys>> {
@@ -387,7 +388,7 @@ mod wayland_portal {
             }
         });
 
-        let actions: [Action; 6] = initial.bindings().map(|(_, a)| a);
+        let actions: [Action; 7] = initial.bindings().map(|(_, a)| a);
         for msg in act_iter {
             let Ok(msg) = msg else { break };
             let body = msg.body();

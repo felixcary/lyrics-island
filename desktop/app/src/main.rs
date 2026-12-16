@@ -173,7 +173,12 @@ impl App {
                 return;
             }
             Action::ToggleIsland => self.cfg.ui.island_visible = !self.cfg.ui.island_visible,
-            Action::ShowIsland => self.cfg.ui.island_visible = true,
+            // Opening the app again (search bar, launcher, Dock) while it runs: show the island, and the update
+            // offer if one is waiting.
+            Action::ShowIsland => {
+                self.cfg.ui.island_visible = true;
+                self.show_update(event_loop);
+            }
             Action::ToggleLock => self.cfg.ui.island_locked = !self.cfg.ui.island_locked,
             Action::ToggleClickThrough => self.cfg.ui.click_through = !self.cfg.ui.click_through,
             Action::ToggleKaraoke => self.cfg.ui.karaoke = !self.cfg.ui.karaoke,
@@ -210,7 +215,7 @@ impl App {
         }
     }
 
-    fn on_ui_action(&mut self, event_loop: &ActiveEventLoop, action: UiAction) {
+    fn on_ui_action(&mut self, action: UiAction) {
         match action {
             UiAction::Player(cmd) => {
                 if let Some(m) = &self.media {
@@ -235,17 +240,24 @@ impl App {
                 self.cfg.ui.island_pos = None;
                 self.sync_all_and_save();
             }
-            UiAction::ShowUpdate => self.show_update(event_loop),
             UiAction::UpdateNow => {
                 let Some(u) = &self.update else { return };
                 match &u.asset {
-                    Some(a) => self.update_cancel = Some(update::start(a.clone(), self.proxy.clone())),
+                    Some(a) => {
+                        self.update_cancel = Some(update::start(a.clone(), self.proxy.clone()));
+                        if let Some(ui) = self.ui.as_mut() {
+                            ui.update_progress(&update::Progress::Bytes(0, 0));
+                        }
+                    }
                     None => open_url(&u.page),
                 }
             }
             UiAction::UpdateCancel => {
                 if let Some(c) = self.update_cancel.take() {
                     c.store(true, Ordering::Relaxed);
+                }
+                if let Some(ui) = self.ui.as_mut() {
+                    ui.update_cancelled();
                 }
             }
             UiAction::SetLrcDirs(dirs) => {
@@ -489,11 +501,8 @@ impl ApplicationHandler<AppEvent> for App {
                 if let Some(ui) = self.ui.as_mut() {
                     ui.set_update(&u.version);
                 }
-                let announce = self.cfg.update_announced.as_deref() != Some(u.version.as_str());
-                if announce {
-                    self.cfg.update_announced = Some(u.version.clone());
-                    self.cfg_mtime = self.cfg.save();
-                }
+                // Offered at every start of the app (the first check after launch) and again for each newer release.
+                let announce = self.update.as_ref().is_none_or(|old| old.version != u.version);
                 self.update = Some(u);
                 if announce {
                     self.show_update(event_loop);
@@ -519,7 +528,7 @@ impl ApplicationHandler<AppEvent> for App {
         let Some(ui) = self.ui.as_mut() else { return };
         let actions = ui.window_event(event_loop, id, event);
         for action in actions {
-            self.on_ui_action(event_loop, action);
+            self.on_ui_action(action);
         }
     }
 

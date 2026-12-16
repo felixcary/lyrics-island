@@ -42,20 +42,24 @@ pub enum MenuItem {
     Lock,
     ClickThrough,
     Karaoke,
+    ResetPlacement,
     Settings,
     Quit,
 }
-pub const MENU: [(MenuItem, &str); 6] = [
+pub const MENU: [(MenuItem, &str); 7] = [
     (MenuItem::Hide, "Hide lyrics"),
     (MenuItem::Lock, "Lock position"),
     (MenuItem::ClickThrough, "Click-through"),
     (MenuItem::Karaoke, "Karaoke highlight"),
+    (MenuItem::ResetPlacement, "Reset placement"),
     (MenuItem::Settings, "Settings\u{2026}"),
     (MenuItem::Quit, "Quit"),
 ];
 const MENU_W: f32 = 232.0;
 const MENU_PAD: f32 = 8.0;
 const MENU_ROW_H: f32 = 34.0;
+/// Menu rows are rounded rectangles, not pills; the panel's corner stays concentric with them across MENU_PAD.
+const MENU_ROW_R: f32 = 8.0;
 const MENU_H: f32 = MENU_PAD * 2.0 + MENU_ROW_H * MENU.len() as f32;
 
 const TITLE: Style = style(14.67, 18.0, 700);
@@ -380,6 +384,8 @@ pub struct Island {
     scrub_elapsed: Label,
     pub pressed: Option<Hit>,
     pub focus: Option<Hit>,
+    /// Menu row under the pointer, highlighted like a hovered card line.
+    pub hover: Option<Hit>,
     pub left_at: Option<Instant>,
     /// Lines the compact pill shows (1..=MAX_ROWS); the Ui drops it to 1 while there are no lyrics.
     pub rows: u8,
@@ -428,6 +434,7 @@ impl Island {
             scrub_elapsed: Label::new(),
             pressed: None,
             focus: None,
+            hover: None,
             left_at: None,
             rows: 1,
             line_next: Swap::new(),
@@ -803,7 +810,8 @@ impl Island {
         let (s, now) = (c.scale, c.now);
         let win_size = (pm.width(), pm.height());
         let (ox, oy, w, h) = self.shape_rect(win_size, s, c.anchor_x, c.expand_up, now);
-        let radius = (h / 2.0).min(30.0 * s);
+        let corner = if self.menu { MENU_ROW_R + MENU_PAD } else { 30.0 };
+        let radius = (h / 2.0).min(corner * s);
         let Some(shape) = rrect(ox, oy, w, h, radius) else { return };
         let pal = Palette::for_theme(c.light, c.art_frost.is_some());
         fill_glass(pm, &shape, (ox, oy, w, h), (oy, oy + 0.45 * h), c, pal, 1.0);
@@ -1096,9 +1104,11 @@ impl Island {
         for (i, &(item, _)) in MENU.iter().enumerate() {
             let hit = Hit::Menu(item);
             let (rx, ry) = (eox + MENU_PAD * s, eoy + (MENU_PAD + i as f32 * MENU_ROW_H) * s);
-            let row = || rrect(rx, ry, row_w, MENU_ROW_H * s, MENU_ROW_H / 2.0 * s);
+            let row = || rrect(rx, ry, row_w, MENU_ROW_H * s, MENU_ROW_R * s);
             if self.pressed == Some(hit) {
                 fill(pm, row(), pal.line_hover_bg.alpha(2.0 * a));
+            } else if self.hover == Some(hit) {
+                fill(pm, row(), pal.line_hover_bg.alpha(a));
             }
             if self.focus == Some(hit) {
                 stroke(pm, row(), 2.0 * s, pal.focus_ring.alpha(a));

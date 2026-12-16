@@ -29,6 +29,38 @@ pub enum Phase {
     Failed(String),
 }
 
+impl Phase {
+    /// Status line under the popup's text and on Settings' version row; `direct` = installs from here.
+    pub fn status(&self, direct: bool) -> String {
+        let mb = |b: u64| b as f64 / 1_000_000.0;
+        match self {
+            Phase::Ready if direct => "Downloads from GitHub, installs, then restarts.".into(),
+            Phase::Ready => "Opens the release page to download it.".into(),
+            Phase::Downloading(_, 0) => "Starting download…".into(),
+            Phase::Downloading(got, total) => {
+                format!("Downloading {:.1} of {:.1} MB · {}%", mb(*got), mb(*total), got * 100 / total)
+            }
+            Phase::Installing => "Installing…".into(),
+            Phase::Opened => "The disk image is open: drag Lyrics Island into Applications.".into(),
+            Phase::Failed(e) => e.clone(),
+        }
+    }
+
+    /// Progress bar fill, while there is one to show.
+    pub fn fill(&self) -> Option<f32> {
+        match *self {
+            Phase::Downloading(got, total) if total > 0 => Some((got as f32 / total as f32).min(1.0)),
+            Phase::Downloading(..) => Some(0.0),
+            Phase::Installing => Some(1.0),
+            _ => None,
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        matches!(self, Phase::Downloading(..) | Phase::Installing)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Btn {
     Later,
@@ -52,7 +84,7 @@ impl Popup {
     }
 
     pub fn busy(&self) -> bool {
-        matches!(self.phase, Phase::Downloading(..) | Phase::Installing)
+        self.phase.busy()
     }
 
     /// Bottom-right buttons, the primary one last.
@@ -91,21 +123,6 @@ impl Popup {
         }
     }
 
-    fn status(&self) -> String {
-        let mb = |b: u64| b as f64 / 1_000_000.0;
-        match &self.phase {
-            Phase::Ready if self.direct => "Downloads from GitHub, installs, then restarts.".into(),
-            Phase::Ready => "Opens the release page to download it.".into(),
-            Phase::Downloading(_, 0) => "Starting download…".into(),
-            Phase::Downloading(got, total) => {
-                format!("Downloading {:.1} of {:.1} MB · {}%", mb(*got), mb(*total), got * 100 / total)
-            }
-            Phase::Installing => "Installing…".into(),
-            Phase::Opened => "The disk image is open: drag Lyrics Island into Applications.".into(),
-            Phase::Failed(e) => e.clone(),
-        }
-    }
-
     pub fn render(&mut self, pm: &mut Pixmap, t: &mut Text, scale: f32, light: bool) {
         let pal = if light { Palette::light() } else { Palette::dark() };
         let (pw, ph) = (pm.width() as f32, pm.height() as f32);
@@ -114,7 +131,7 @@ impl Popup {
         let text_w = (W - 2.0 * PAD) * scale;
 
         let body = format!("Lyrics Island {} is ready. You have {}.", self.version, env!("CARGO_PKG_VERSION"));
-        let status = self.status();
+        let status = self.phase.status(self.direct);
         let rects: Vec<_> = self.button_rects().collect();
         let [title_l, body_l, status_l, b0, b1] = &mut self.labels;
         title_l.set("Update available");
@@ -125,13 +142,7 @@ impl Popup {
         t.draw(pm, body_l, (PAD * scale, 54.0 * scale), pal.text_secondary, clip, None);
 
         let mut status_y = 96.0;
-        let fill = match self.phase {
-            Phase::Downloading(got, total) if total > 0 => Some((got as f32 / total as f32).min(1.0)),
-            Phase::Downloading(..) => Some(0.0),
-            Phase::Installing => Some(1.0),
-            _ => None,
-        };
-        if let Some(f) = fill {
+        if let Some(f) = self.phase.fill() {
             let track = RectL::new(PAD, 98.0, W - 2.0 * PAD, 6.0).scaled(scale, 0.0);
             fill_rrect(pm, track, 3.0 * scale, pal.seg_track, None);
             if f > 0.0 {

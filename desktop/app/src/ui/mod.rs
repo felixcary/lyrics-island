@@ -221,7 +221,12 @@ impl Ui {
     /// Pops up the update window for `version`; `direct` = its release file installs from here.
     pub fn show_update(&mut self, event_loop: &ActiveEventLoop, version: &str, direct: bool) {
         if self.popup.as_ref().is_none_or(|p| p.version != version && !p.busy()) {
-            self.popup = Some(Popup::new(version, direct));
+            let mut pop = Popup::new(version, direct);
+            // A download started from Settings keeps showing its progress here.
+            if let Some(phase) = &self.settings.update_phase {
+                pop.phase = phase.clone();
+            }
+            self.popup = Some(pop);
         }
         if self.upd_s.is_none() {
             let scale = self.primary.scale;
@@ -240,22 +245,38 @@ impl Ui {
         }
     }
 
+    /// Shows download progress wherever the update was started from: the popup if it exists, and Settings' row.
     pub fn update_progress(&mut self, p: &crate::update::Progress) {
         use crate::update::Progress;
-        let Some(pop) = self.popup.as_mut() else { return };
-        pop.phase = match p {
+        let phase = match p {
             Progress::Bytes(got, total) => Phase::Downloading(*got, *total),
             Progress::Installing => Phase::Installing,
             Progress::Opened => Phase::Opened,
             Progress::Failed(e) => Phase::Failed(e.clone()),
             Progress::Restart(_) | Progress::Exit => return,
         };
-        if let Some(s) = self.upd_s.as_mut() {
+        self.set_update_phase(phase);
+    }
+
+    /// A cancelled download reports nothing more: both places go back to offering the update.
+    pub fn update_cancelled(&mut self) {
+        self.set_update_phase(Phase::Ready);
+    }
+
+    fn set_update_phase(&mut self, phase: Phase) {
+        if let Some(pop) = self.popup.as_mut() {
+            pop.phase = phase.clone();
+        }
+        self.settings.update_phase = Some(phase);
+        for s in [self.upd_s.as_mut(), self.set_s.as_mut()].into_iter().flatten() {
             s.redraw();
         }
     }
 
     pub fn set_update(&mut self, version: &str) {
+        if self.settings.update.as_deref() != Some(version) {
+            self.settings.update_phase = None; // a newer release than the one in progress or failed
+        }
         self.settings.update = Some(version.to_owned());
         if let Some(s) = self.set_s.as_mut() {
             s.redraw();
@@ -399,6 +420,9 @@ impl Ui {
                 self.end_drag(event_loop, kind, false, now, &mut out);
                 self.isl.left_at = Some(now);
                 self.hovering = false;
+                if self.isl.hover.take().is_some() {
+                    self.isl_s.redraw();
+                }
                 self.sync_bubbles(now);
                 if self.resize.is_none() {
                     self.cursors.set(&self.isl_s.window, Pointer::Default);
@@ -430,6 +454,16 @@ impl Ui {
                         }
                         self.isl.pressed = None;
                     }
+                }
+                // Menu rows light up under the pointer.
+                let hover = if self.isl.expanded && self.isl.menu {
+                    self.hit_under().filter(|h| matches!(h, Hit::Menu(_)))
+                } else {
+                    None
+                };
+                if hover != self.isl.hover {
+                    self.isl.hover = hover;
+                    self.isl_s.redraw();
                 }
                 self.sync_cursor(now);
             }
@@ -1022,6 +1056,7 @@ impl Ui {
             MenuItem::Lock => cfg.island_locked = !cfg.island_locked,
             MenuItem::ClickThrough => cfg.click_through = !cfg.click_through,
             MenuItem::Karaoke => cfg.karaoke = !cfg.karaoke,
+            MenuItem::ResetPlacement => return Some(UiAction::ResetPositions),
             MenuItem::Settings => {
                 self.open_settings(el);
                 return None;
@@ -1236,7 +1271,7 @@ impl Ui {
                         MenuItem::Lock => cfg.island_locked,
                         MenuItem::ClickThrough => cfg.click_through,
                         MenuItem::Karaoke => cfg.karaoke,
-                        MenuItem::Hide | MenuItem::Settings | MenuItem::Quit => false,
+                        MenuItem::Hide | MenuItem::ResetPlacement | MenuItem::Settings | MenuItem::Quit => false,
                     }),
                 };
                 isl.render(pm, text, &ctx);
@@ -1569,17 +1604,13 @@ impl Mon {
             .or_else(|| list.first().copied())
             .unwrap_or(Mon { x: 0, y: 0, w: 1920, h: 1080, scale: 1.0 });
         let list = if list.is_empty() { vec![primary] } else { list };
-        // Shell panels and fixed docks take the clicks over their strip, so the island must stay out of it.
-        #[cfg(target_os = "linux")]
-        let (primary, list) = {
-            let areas = present::work_areas();
-            (primary.within(&areas), list.into_iter().map(|m| m.within(&areas)).collect())
-        };
-        (primary, list)
+        // Panels, the taskbar, the menu bar and the Dock cover their strip (and take its clicks), so the island
+        // stays out of it.
+        let areas = present::work_areas();
+        (primary.within(&areas), list.into_iter().map(|m| m.within(&areas)).collect())
     }
 
     /// This monitor cut to the work area overlapping it most; unchanged when none overlaps.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn within(self, areas: &[[i32; 4]]) -> Mon {
         areas
             .iter()

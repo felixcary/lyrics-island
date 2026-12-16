@@ -217,6 +217,45 @@ jobs:
           name: macos-smoke
           path: desktop/smoke/
 
+      # An island saved over the taskbar must open above it, inside the work area.
+      - name: Smoke test Windows placement
+        if: runner.os == 'Windows' && !startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public static class P {
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+            public struct RECT { public int L, T, R, B; }
+          }
+          '@
+          [P]::SetProcessDPIAware() | Out-Null
+          New-Item -ItemType Directory -Force smoke | Out-Null
+          $scr = [System.Windows.Forms.Screen]::PrimaryScreen
+          $b = $scr.Bounds; $wa = $scr.WorkingArea
+          "Screen $($b.Width)x$($b.Height), work area $($wa.Left),$($wa.Top) to $($wa.Right),$($wa.Bottom)"
+          # Saved 10 px from the screen's bottom edge: on the taskbar.
+          $cfgDir = "$env:APPDATA\lyrics-island"
+          New-Item -ItemType Directory -Force $cfgDir | Out-Null
+          "{`"ui`":{`"island_pos`":[$([int]($b.Left + $b.Width / 2)),$($b.Bottom - 10)]}}" | Set-Content "$cfgDir\config.json"
+          $app = Start-Process target/release/lyrics-island.exe -PassThru
+          $h = [IntPtr]::Zero
+          for ($i = 0; $i -lt 30 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep 1; $h = [P]::FindWindow([NullString]::Value, 'Lyrics Island') }
+          Start-Sleep 3
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("smoke/0-placement.png"); $g.Dispose(); $bmp.Dispose()
+          if ($h -eq [IntPtr]::Zero) { Stop-Process $app; throw 'no island window' }
+          $r = New-Object P+RECT; [P]::GetWindowRect($h, [ref]$r) | Out-Null
+          "Island window $($r.L),$($r.T) to $($r.R),$($r.B)"
+          Stop-Process $app -ErrorAction SilentlyContinue
+          Remove-Item "$cfgDir\config.json"
+          if ($r.B -gt $wa.Bottom) { throw "island reaches $($r.B), below the work area's bottom $($wa.Bottom) (under the taskbar)" }
+          if ($r.T -lt $wa.Top) { throw "island starts at $($r.T), above the work area" }
+
       # A Setup-installed build that reports 0.0.1 sees the latest release as an update: its popup must download the
       # new Setup with progress and run it, which replaces the app and starts it again.
       - name: Build old Windows Setup

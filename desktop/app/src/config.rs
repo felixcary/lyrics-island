@@ -21,8 +21,6 @@ pub struct Config {
     /// Apps and websites lyrics follow, in priority order; built-ins can only be switched off. All off follows nothing.
     #[serde(deserialize_with = "players_compat")]
     pub players: Vec<PlayerEntry>,
-    /// Newest release Settings already popped up for, so each update is announced once, not at every start.
-    pub update_announced: Option<String>,
 }
 
 impl Default for Config {
@@ -33,7 +31,6 @@ impl Default for Config {
             hotkeys: Hotkeys::default(),
             preferred_player: None,
             players: players::default_entries(),
-            update_announced: None,
         }
     }
 }
@@ -74,6 +71,8 @@ pub struct Hotkeys {
     pub offset_earlier: String,
     pub offset_later: String,
     pub offset_reset: String,
+    /// Moves the island back to its default spot (top centre of the main screen).
+    pub reset_placement: String,
 }
 
 impl Default for Hotkeys {
@@ -85,12 +84,13 @@ impl Default for Hotkeys {
             offset_earlier: "Ctrl+Alt+Left".into(),
             offset_later: "Ctrl+Alt+Right".into(),
             offset_reset: "Ctrl+Alt+0".into(),
+            reset_placement: "Ctrl+Alt+R".into(),
         }
     }
 }
 
 impl Hotkeys {
-    pub fn bindings(&self) -> [(&str, Action); 6] {
+    pub fn bindings(&self) -> [(&str, Action); 7] {
         [
             (self.toggle_island.as_str(), Action::ToggleIsland),
             (self.toggle_click_through.as_str(), Action::ToggleClickThrough),
@@ -99,6 +99,7 @@ impl Hotkeys {
             (self.offset_earlier.as_str(), Action::OffsetBy(250)),
             (self.offset_later.as_str(), Action::OffsetBy(-250)),
             (self.offset_reset.as_str(), Action::OffsetReset),
+            (self.reset_placement.as_str(), Action::ResetPositions),
         ]
     }
 
@@ -110,6 +111,7 @@ impl Hotkeys {
             3 => &mut self.offset_earlier,
             4 => &mut self.offset_later,
             5 => &mut self.offset_reset,
+            6 => &mut self.reset_placement,
             _ => return None,
         })
     }

@@ -75,3 +75,21 @@ impl Presenter {
         CATransaction::commit();
     }
 }
+
+/// Usable `[x, y, w, h]` rects of each screen, the menu bar and the Dock left out, in winit's monitor units:
+/// physical px from a top-left origin (AppKit's frames are points from the main screen's bottom-left).
+pub fn work_areas() -> Vec<[i32; 4]> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSScreen;
+    let Some(mtm) = MainThreadMarker::new() else { return Vec::new() };
+    let screens = NSScreen::screens(mtm);
+    let Some(main_h) = screens.firstObject().map(|s| s.frame().size.height) else { return Vec::new() };
+    screens
+        .iter()
+        .map(|s| {
+            let (v, k) = (s.visibleFrame(), s.backingScaleFactor());
+            let top = main_h - (v.origin.y + v.size.height);
+            [v.origin.x, top, v.size.width, v.size.height].map(|n| (n * k).round() as i32)
+        })
+        .collect()
+}

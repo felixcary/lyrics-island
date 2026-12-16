@@ -53,13 +53,14 @@ const CTRL_TEXT: Style = style(13.0, 17.0, 500);
 const INPUT_TEXT: Style = style(13.0, 17.0, 400);
 const VALUE_TEXT: Style = style(13.5, 18.0, 500);
 
-const HOTKEY_LABELS: [&str; 6] = [
+const HOTKEY_LABELS: [&str; 7] = [
     "Show or hide island",
     "Toggle click-through",
     "Play or pause",
     "Lyrics 250 ms earlier",
     "Lyrics 250 ms later",
     "Reset lyrics offset",
+    "Reset island placement",
 ];
 
 const LRC_EMPTY_STATE: &str = "No extra folders configured. Local .lrc files next to audio files load automatically; add a folder below to search Artist - Title.lrc.";
@@ -349,7 +350,7 @@ struct Layout {
 
     sec_hotkeys_y: f32,
     hotkeys_card: RectL,
-    hotkey_rows: [(f32, f32); 6],
+    hotkey_rows: [(f32, f32); HOTKEY_LABELS.len()],
     restore_row_y: f32,
 
     sec_about_y: f32,
@@ -391,6 +392,8 @@ pub struct Settings {
     hotkey_status: Option<String>,
     /// Newer released version found by the update check.
     pub update: Option<String>,
+    /// Download/install progress of that update, shown on the version row (Settings never opens the popup).
+    pub update_phase: Option<popup::Phase>,
 
     labels: LabelPool,
 }
@@ -417,6 +420,7 @@ impl Settings {
             media_status: None,
             hotkey_status: None,
             update: None,
+            update_phase: None,
             labels: LabelPool::new(),
         }
     }
@@ -863,7 +867,12 @@ impl Settings {
                 self.ensure_focused_visible(&layout, win_h);
                 (vec![UiAction::ResetPositions], false, true)
             }
-            ControlId::OpenUpdate => (vec![UiAction::ShowUpdate], false, false),
+            // Downloads right here, the row showing progress; while downloading the button cancels.
+            ControlId::OpenUpdate => match &self.update_phase {
+                Some(popup::Phase::Downloading(..)) => (vec![UiAction::UpdateCancel], false, false),
+                Some(popup::Phase::Installing) => (vec![], false, false),
+                _ => (vec![UiAction::UpdateNow], false, false),
+            },
             ControlId::OffsetReset => {
                 if self.cfg.ui.offset_ms != 0 {
                     self.cfg.ui.offset_ms = 0;
@@ -1491,7 +1500,7 @@ impl Settings {
         y += SECTION_HEAD_H;
 
         let hotkeys_card_y = y;
-        let mut hotkey_rows = [(0.0, 0.0); 6];
+        let mut hotkey_rows = [(0.0, 0.0); HOTKEY_LABELS.len()];
         for (idx, slot) in hotkey_rows.iter_mut().enumerate() {
             let ry = y;
             let is_rec = self.recording_hotkey == Some(idx);
@@ -2247,13 +2256,14 @@ impl Settings {
         );
         draw_card(pm, layout.hotkeys_card.scaled(scale, dy), scale, pal, mask);
 
-        let bindings: [String; 6] = [
+        let bindings: [String; HOTKEY_LABELS.len()] = [
             self.cfg.hotkeys.toggle_island.clone(),
             self.cfg.hotkeys.toggle_click_through.clone(),
             self.cfg.hotkeys.play_pause.clone(),
             self.cfg.hotkeys.offset_earlier.clone(),
             self.cfg.hotkeys.offset_later.clone(),
             self.cfg.hotkeys.offset_reset.clone(),
+            self.cfg.hotkeys.reset_placement.clone(),
         ];
 
         for idx in 0..HOTKEY_LABELS.len() {
@@ -2357,19 +2367,36 @@ impl Settings {
                 Some(_) if i == 0 && !layout.narrow => w - 180.0,
                 _ => w,
             };
-            let update_sub = match (&self.update, i) {
-                (Some(v), 0) => Some(format!("{sub} · {v} available")),
+            let failed = matches!(self.update_phase, Some(popup::Phase::Failed(_)));
+            let update_sub = match (&self.update, &self.update_phase, i) {
+                (Some(_), Some(p), 0) if !matches!(p, popup::Phase::Ready) => Some(p.status(true)),
+                (Some(v), _, 0) => Some(format!("{sub} · {v} available")),
                 _ => None,
             };
             self.draw_body_label(pm, t, title, ROW_TITLE, pal.text_primary, x, ry + 10.0, tw, 1, scale, dy, clip);
             let sy = ry + 12.0 + ROW_TITLE.line;
             let (sub, ink) = match &update_sub {
-                Some(s) => (s.as_str(), pal.success),
+                Some(s) => (s.as_str(), if failed { pal.error } else { pal.success }),
                 None => (sub, pal.text_secondary),
             };
             self.draw_body_label(pm, t, sub, ROW_SUB, ink, x, sy, tw, lines, scale, dy, clip);
             if let (Some(cb), 0) = (&btn, i) {
-                self.draw_button(pm, t, pal, cb, "Download update", false, scale, dy, clip, mask);
+                let (label, muted) = match &self.update_phase {
+                    Some(popup::Phase::Downloading(..)) => ("Cancel", false),
+                    Some(popup::Phase::Installing) => ("Installing…", true),
+                    Some(popup::Phase::Failed(_)) => ("Try again", false),
+                    _ => ("Download update", false),
+                };
+                self.draw_button(pm, t, pal, cb, label, muted, scale, dy, clip, mask);
+                // Progress runs along the bottom of the button while it downloads and installs.
+                if let Some(f) = self.update_phase.as_ref().and_then(popup::Phase::fill) {
+                    let v = cb.vis;
+                    let track = RectL::new(v.x + 14.0, v.y + v.h - 7.0, v.w - 28.0, 3.0).scaled(scale, dy);
+                    fill_rrect(pm, track, 1.5 * scale, pal.seg_track, mask);
+                    if f > 0.0 {
+                        fill_rrect(pm, RectL { w: (track.w * f).max(track.h), ..track }, 1.5 * scale, pal.accent, mask);
+                    }
+                }
             }
             if i + 1 < ABOUT_ROWS.len() {
                 draw_divider(pm, layout, ry + rh, scale, dy, pal, mask);
@@ -3511,7 +3538,14 @@ mod tests {
         assert!(s.compute_layout(DEFAULT_W).find(ControlId::OpenUpdate).is_none());
         s.update = Some("9.9.9".into());
         let (actions, _, _) = click_control(&mut s, ControlId::OpenUpdate, DEFAULT_W, DEFAULT_H);
-        assert_eq!(actions, vec![UiAction::ShowUpdate]);
+        assert_eq!(actions, vec![UiAction::UpdateNow], "Settings downloads in place, no popup");
+        s.update_phase = Some(popup::Phase::Downloading(1, 2));
+        let (actions, _, _) = click_control(&mut s, ControlId::OpenUpdate, DEFAULT_W, DEFAULT_H);
+        assert_eq!(actions, vec![UiAction::UpdateCancel], "the button cancels while downloading");
+        s.update_phase = Some(popup::Phase::Installing);
+        let (actions, _, _) = click_control(&mut s, ControlId::OpenUpdate, DEFAULT_W, DEFAULT_H);
+        assert!(actions.is_empty(), "nothing to press while installing");
+        s.update_phase = None;
         s.update = None;
 
         // Media source cycling and autostart toggle.

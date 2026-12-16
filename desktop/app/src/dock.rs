@@ -74,7 +74,7 @@ mod mac {
     use std::ptr;
 
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
     use objc2::{ffi, sel, AllocAnyThread, MainThreadMarker};
     use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSImage, NSMenu, NSMenuItem};
     use objc2_foundation::{NSData, NSString};
@@ -100,6 +100,17 @@ mod mac {
         });
     }
 
+    /// `-[NSApplicationDelegate applicationShouldHandleReopen:hasVisibleWindows:]`: the app was opened again
+    /// (Spotlight, Launchpad, Finder, the Dock) while running. Like a second launch on the other systems.
+    extern "C-unwind" fn reopen(_this: &AnyObject, _cmd: Sel, _app: *mut AnyObject, _visible: Bool) -> Bool {
+        PROXY.with(|p| {
+            if let Some(p) = p.get() {
+                let _ = p.send_event(AppEvent::Action(Action::ShowIsland));
+            }
+        });
+        Bool::YES
+    }
+
     /// Adds the Dock menu ("Settings…") and icon; the icon only shows while `set_shown(true)`.
     pub fn install(proxy: &EventLoopProxy<AppEvent>) {
         let Some(mtm) = MainThreadMarker::new() else { return };
@@ -110,11 +121,20 @@ mod mac {
         let cls = target.class() as *const AnyClass as *mut AnyClass;
         type MenuFn = extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> *mut NSMenu;
         type ActionFn = extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject);
+        type ReopenFn = extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject, Bool) -> Bool;
+        // BOOL is `bool` on Apple silicon, `signed char` on Intel.
+        #[cfg(target_arch = "aarch64")]
+        const REOPEN_TYPES: &std::ffi::CStr = c"B@:@B";
+        #[cfg(not(target_arch = "aarch64"))]
+        const REOPEN_TYPES: &std::ffi::CStr = c"c@:@c";
         unsafe {
             let menu_imp = std::mem::transmute::<MenuFn, Imp>(dock_menu);
             let open_imp = std::mem::transmute::<ActionFn, Imp>(open_settings);
+            let reopen_imp = std::mem::transmute::<ReopenFn, Imp>(reopen);
             ffi::class_addMethod(cls, sel!(applicationDockMenu:), menu_imp, c"@@:@".as_ptr());
             ffi::class_addMethod(cls, sel!(lyricsIslandOpenSettings:), open_imp, c"v@:@".as_ptr());
+            let reopen_sel = sel!(applicationShouldHandleReopen:hasVisibleWindows:);
+            ffi::class_addMethod(cls, reopen_sel, reopen_imp, REOPEN_TYPES.as_ptr());
         }
         let item = unsafe {
             NSMenuItem::initWithTitle_action_keyEquivalent(

@@ -108,3 +108,26 @@ impl Drop for Presenter {
         }
     }
 }
+
+/// Usable `[x, y, w, h]` rects (physical px) of each monitor: the taskbar and docked app bars left out.
+pub fn work_areas() -> Vec<[i32; 4]> {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HMONITOR, MONITORINFO};
+
+    unsafe extern "system" fn each(mon: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
+        // SAFETY: `out` is the Vec passed to EnumDisplayMonitors below, alive for the whole call.
+        let out = unsafe { &mut *(out.0 as *mut Vec<[i32; 4]>) };
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if unsafe { GetMonitorInfoW(mon, &mut mi) }.as_bool() {
+            let r = mi.rcWork;
+            out.push([r.left, r.top, r.right - r.left, r.bottom - r.top]);
+        }
+        true.into()
+    }
+    let mut out: Vec<[i32; 4]> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut out as *mut _ as isize));
+    }
+    out
+}

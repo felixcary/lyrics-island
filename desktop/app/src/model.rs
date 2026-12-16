@@ -212,9 +212,7 @@ pub enum UiAction {
     Moved(WindowKind, (i32, i32)),
     SetUiConfig(UiConfig),
     ResetPositions,
-    /// Show the update popup for the newer version the update check found.
-    ShowUpdate,
-    /// Download and install the update (popup's Update now).
+    /// Download and install the update (popup's Update now, Settings' Download update).
     UpdateNow,
     UpdateCancel,
     SetLrcDirs(Vec<PathBuf>),
