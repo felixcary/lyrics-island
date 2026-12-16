@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lyrics Island: free live song lyrics for your desktop</title>
+<meta name="description" content="See the words to whatever song you're playing, lighting up as they're sung, in a little glass bubble on your screen. Free for Windows, Mac and Linux.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#FFF8EE" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0E1428" media="(prefers-color-scheme: dark)">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta name="author" content="yoelngl">
+<meta property="og:site_name" content="Lyrics Island">
+<meta property="og:title" content="Lyrics Island: free live song lyrics for your desktop">
+<meta property="og:description" content="The words to whatever you're playing, lighting up as they're sung. Free for Windows, Mac and Linux.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="en_US">
+<meta property="og:image" content="assets/film-poster.webp">
+<meta property="og:image:width" content="1920">
+<meta property="og:image:height" content="1080">
+<meta property="og:image:alt" content="The Lyrics Island card showing a song's lyrics, artwork and playback buttons">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Lyrics Island: free live song lyrics for your desktop">
+<meta name="twitter:description" content="The words to whatever you're playing, lighting up as they're sung. Free for Windows, Mac and Linux.">
+<!-- Structured data for search and answer engines: the app, and the questions below (keep both in sync with the page). -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "name": "Lyrics Island",
+      "description": "A free desktop app that shows the lyrics of whatever song you're playing, lighting up word by word as they're sung, in a small glass bubble that floats on your screen.",
+      "applicationCategory": "MultimediaApplication",
+      "operatingSystem": "Windows, macOS, Linux",
+      "isAccessibleForFree": true,
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "downloadUrl": "https://github.com/yoelngl/lyrics-island/releases/latest",
+      "author": { "@type": "Person", "name": "yoelngl", "url": "https://github.com/yoelngl" },
+      "sameAs": ["https://github.com/yoelngl/lyrics-island"],
+      "featureList": ["Lyrics that light up as they're sung", "Works with Spotify, YouTube Music, Apple Music, SoundCloud and most music apps", "Drag it anywhere on screen", "Light and dark themes", "Updates itself"]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        { "@type": "Question", "name": "Is it really free?", "acceptedAnswer": { "@type": "Answer", "text": "Yes, completely. There's no account, no ads and nothing to pay for. It's open source, so anyone can see how it works." } },
+        { "@type": "Question", "name": "Will it work with my music app?", "acceptedAnswer": { "@type": "Answer", "text": "Most likely. On Windows and Linux it works with nearly any music app or browser that's playing. On a Mac it works with Spotify and Apple Music." } },
+        { "@type": "Question", "name": "Where do the lyrics come from?", "acceptedAnswer": { "@type": "Answer", "text": "From free lyrics libraries online, such as LRCLIB, NetEase Cloud Music and QQ Music, eleven in all. If you have your own lyrics files, it can use those first." } },
+        { "@type": "Question", "name": "What if a song has no lyrics?", "acceptedAnswer": { "@type": "Answer", "text": "The bubble shows the song's name and artist instead, so it's never empty." } },
+        { "@type": "Question", "name": "Does it collect anything about me?", "acceptedAnswer": { "@type": "Answer", "text": "No. It only sends the name and artist of the song you're playing to the lyrics libraries, and checks once a day whether a new version is out. There's no tracking." } },
+        { "@type": "Question", "name": "How do I update it?", "acceptedAnswer": { "@type": "Answer", "text": "You don't have to go looking. When a new version comes out, a small window asks if you want it. Click Update now and it does the rest." } },
+        { "@type": "Question", "name": "My Mac says it can't open the app", "acceptedAnswer": { "@type": "Answer", "text": "Right-click the app and choose Open. If your Mac still won't open it, go to System Settings, then Privacy & Security, and click Open Anyway." } }
+      ]
+    }
+  ]
+}
+</script>
+<link rel="icon" type="image/png" sizes="64x64" href="assets/favicon-64.png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="preload" href="assets/bricolage-800.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preconnect" href="https://api.github.com" crossorigin>
+<script>
+  // Apply the saved theme before first paint so the page never flashes the wrong colours.
+  try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}
+</script>
+<link rel="stylesheet" href="styles.css">
+<script src="vendor/gsap.min.js" defer></script>
+<script src="vendor/ScrollTrigger.min.js" defer></script>
+<script src="vendor/lenis.min.js" defer></script>
+<script src="main.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<!-- Loading screen, as the tour's title card: the icon pops, the name fills with sky word by word, then it lifts away. -->
+<div class="loader" aria-hidden="true">
+  <img src="assets/logo-192.webp" width="120" height="120" alt="">
+  <p><span data-w="Lyrics">Lyrics</span> <span data-w="Island">Island</span></p>
+</div>
+<!-- Transport icons: the app's own geometry (skip_icon, play_icon, pause_icon in island.rs), centred on 0,0. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-prev" viewBox="-12 -12 24 24"><path d="M5 -6 L5 6 L-5 0 Z M-5 -6 H-7 V6 H-5 Z"/></symbol>
+  <symbol id="i-next" viewBox="-12 -12 24 24"><path d="M-5 -6 L-5 6 L5 0 Z M5 -6 H7 V6 H5 Z"/></symbol>
+  <symbol id="i-play" viewBox="-12 -12 24 24"><path d="M-5 -7 L-5 7 L7 0 Z"/></symbol>
+  <symbol id="i-pause" viewBox="-12 -12 24 24"><path d="M-6 -7 H-2 V7 H-6 Z M2 -7 H6 V7 H2 Z"/></symbol>
+</svg>
+
+<header class="nav glass" id="nav">
+  <a class="brand" href="#top">
+    <img src="assets/logo-192.webp" width="36" height="36" alt="">
+    <span>Lyrics Island</span>
+  </a>
+  <button class="menu-btn" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
+  <div class="nav-links" id="nav-links">
+    <nav aria-label="Sections">
+      <a href="#tour" style="--i:0">Tour</a>
+      <a href="#players" style="--i:1">Players</a>
+      <a href="#download" style="--i:2">Download</a>
+      <a href="#faq" style="--i:3">Questions</a>
+    </nav>
+    <div class="theme" role="radiogroup" aria-label="Colour theme">
+      <button type="button" role="radio" data-theme-choice="system" aria-checked="true" aria-label="Auto: match my device" title="Auto: match my device"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 2v16a8 8 0 0 1 0-16Z"/></svg></button>
+      <button type="button" role="radio" data-theme-choice="light" aria-checked="false" aria-label="Light" title="Light"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10ZM11 1h2v3h-2zM11 20h2v3h-2zM1 11h3v2H1zM20 11h3v2h-3zM4.2 2.8l2.1 2.1-1.4 1.4-2.1-2.1zM17.7 18.1l2.1 2.1-1.4 1.4-2.1-2.1zM2.8 19.8l2.1-2.1 1.4 1.4-2.1 2.1zM18.1 6.3l2.1-2.1 1.4 1.4-2.1 2.1z"/></svg></button>
+      <button type="button" role="radio" data-theme-choice="dark" aria-checked="false" aria-label="Dark" title="Dark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 2.5A9.5 9.5 0 1 0 21.5 15 7.5 7.5 0 0 1 14.5 2.5Z"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" id="top">
+    <h1 class="sing" aria-label="Your song lyrics companion">
+      <span class="line">Your song</span>
+      <span class="line">lyrics <span class="hl">companion</span></span>
+    </h1>
+
+    <!-- The demo pill starts here, centred. Its layer spans the whole page (positioned against <body>), so the page
+         is its "desktop" and it can be dragged anywhere, like the app. It sits here so it comes right after the
+         headline in the tab order. -->
+    <div class="pill-home" id="pill-home" aria-hidden="true"></div>
+    <div class="desk" id="stage">
+      <div class="demo" id="demo" data-align="center">
+        <div class="pillwrap">
+          <button class="pill appglass" id="pill" type="button" aria-expanded="false" aria-controls="card" aria-label="Lyrics Island demo. Click to see more, or drag it anywhere.">
+            <span class="art" aria-hidden="true"></span>
+            <span class="lines" id="pill-lines">
+              <span class="cur" id="pill-cur"></span>
+              <span class="nxt" id="pill-nxt"></span>
+            </span>
+            <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          </button>
+          <div class="grip" id="grip" role="slider" tabindex="0" aria-label="Lyric rows" aria-valuemin="1" aria-valuemax="2" aria-valuenow="2" aria-valuetext="2 rows, current and next line"></div>
+        </div>
+        <div class="bubbles" role="group" aria-label="Demo playback controls">
+          <button class="bubble appglass" type="button" data-act="prev-song" aria-label="Previous song"><svg aria-hidden="true"><use href="#i-prev"/></svg></button>
+          <button class="bubble appglass" type="button" data-act="play" aria-label="Pause demo"><svg aria-hidden="true" class="i-pause"><use href="#i-pause"/></svg><svg aria-hidden="true" class="i-play"><use href="#i-play"/></svg></button>
+          <button class="bubble appglass" type="button" data-act="next-song" aria-label="Next song"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
+        </div>
+        <div class="card-shadow" id="card-shadow" aria-hidden="true" hidden></div>
+        <div class="card appglass" id="card" role="dialog" aria-label="Expanded demo card. Press Escape to close." tabindex="-1" hidden>
+          <div class="card-head">
+            <span class="art art-lg" aria-hidden="true"></span>
+            <span class="meta"><b>Never Lost</b><small>Elevation Worship</small></span>
+            <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          </div>
+          <button class="c-line c-prev" type="button" id="card-prev" data-act="prev"></button>
+          <p class="c-cur" id="card-cur"></p>
+          <button class="c-line c-nxt" type="button" id="card-nxt" data-act="next"></button>
+          <div class="progress"><span id="t-now">0:00</span><div class="track" id="track" role="slider" tabindex="0" aria-label="Song position" aria-valuemin="0" aria-valuemax="15" aria-valuenow="0"><i id="bar"></i><b class="thumb" id="thumb"></b></div><span id="t-len">0:15</span></div>
+          <div class="c-ctrls">
+            <button class="cbtn" type="button" data-act="prev-song" aria-label="Previous song"><svg aria-hidden="true"><use href="#i-prev"/></svg></button>
+            <button class="cbtn cbtn-main" type="button" data-act="play" aria-label="Pause demo"><svg aria-hidden="true" class="i-pause"><use href="#i-pause"/></svg><svg aria-hidden="true" class="i-play"><use href="#i-play"/></svg></button>
+            <button class="cbtn" type="button" data-act="next-song" aria-label="Next song"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
+          </div>
+          <p class="c-src" id="c-src" aria-live="polite">Finding lyrics</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="hero-row">
+      <div class="hero-copy">
+        <p class="lede">See the words to whatever song you're playing, lighting up as they're sung, in a little glass bubble that floats on your screen.</p>
+        <div class="cta">
+          <a class="btn btn-accent" id="hero-dl" href="#download">Download free</a>
+          <a class="btn" href="#tour">Watch the tour</a>
+        </div>
+        <p class="fine">Free · Windows, Mac and Linux · No sign-up</p>
+        <p class="stage-hint">The bubble above works like the app: point at it for buttons, click it to open, drag it anywhere on this page, or pull its bottom edge for a second line.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="tour" id="tour" aria-labelledby="tour-h">
+    <h2 id="tour-h" class="sing">See it in 40 seconds</h2>
+    <figure class="film">
+      <video id="film" preload="none" playsinline width="1920" height="1080" poster="assets/film-poster.webp" aria-label="A short tour of Lyrics Island">
+        <source src="assets/film.mp4" type="video/mp4">
+      </video>
+      <button class="film-play glass" type="button" id="film-play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Play the tour</button>
+    </figure>
+  </section>
+
+  <section class="players" id="players" aria-labelledby="players-h">
+    <h2 id="players-h" class="sing">Plays nice with your player</h2>
+    <ul class="apps">
+      <li><svg class="ico" style="--brand:#1DB954" aria-hidden="true"><use href="assets/icons.svg#spotify"/></svg>Spotify</li>
+      <li><svg class="ico" style="--brand:#FF0000" aria-hidden="true"><use href="assets/icons.svg#youtubemusic"/></svg>YouTube Music</li>
+      <li><svg class="ico" style="--brand:#FA243C" aria-hidden="true"><use href="assets/icons.svg#applemusic"/></svg>Apple Music</li>
+      <li><svg class="ico" style="--brand:#FF5500" aria-hidden="true"><use href="assets/icons.svg#soundcloud"/></svg>SoundCloud</li>
+    </ul>
+    <p class="players-note">and most other music apps and browsers on Windows and Linux. On a Mac it works with Spotify and Apple Music.</p>
+  </section>
+
+  <section class="download fluid-host" id="download" aria-labelledby="download-h">
+    <canvas class="fluid" aria-hidden="true"></canvas>
+    <div class="dl-inner">
+      <h2 id="download-h" class="sing">Download Lyrics Island</h2>
+      <p class="dl-sub">It's free. Pick your computer.</p>
+      <p class="state" id="dl-state" aria-live="polite">Getting the latest version…</p>
+
+      <div class="dl-cards">
+        <article class="dl glass" data-os="windows" data-tilt>
+          <svg class="os" aria-hidden="true"><use href="assets/icons.svg#windows"/></svg>
+          <h3>Windows</h3>
+          <a class="btn btn-accent" data-asset="win" href="https://github.com/yoelngl/lyrics-island/releases/latest" rel="noopener">Download for Windows</a>
+          <p class="how">Open the file and follow the steps. That's it.</p>
+          <p class="size" data-size="win"></p>
+        </article>
+        <article class="dl glass" data-os="mac" data-tilt>
+          <svg class="os" aria-hidden="true"><use href="assets/icons.svg#apple"/></svg>
+          <h3>Mac</h3>
+          <a class="btn btn-accent" data-asset="mac" href="https://github.com/yoelngl/lyrics-island/releases/latest" rel="noopener">Download for Mac</a>
+          <p class="how">Open it and drag Lyrics Island into Applications. The first time, right-click the app and choose Open.</p>
+          <p class="size" data-size="mac"></p>
+          <p class="size">For Macs with Apple silicon (M1 and newer).</p>
+        </article>
+        <article class="dl glass" data-os="linux" data-tilt>
+          <svg class="os" aria-hidden="true"><use href="assets/icons.svg#linux"/></svg>
+          <h3>Linux</h3>
+          <a class="btn btn-accent" data-asset="deb" href="https://github.com/yoelngl/lyrics-island/releases/latest" rel="noopener">Download for Linux</a>
+          <p class="how">Double-click the file to install it.</p>
+          <p class="size" data-size="deb"></p>
+          <details class="more">
+            <summary>Other Linux versions</summary>
+            <ul>
+              <li><a data-asset="rpm" href="https://github.com/yoelngl/lyrics-island/releases/latest" rel="noopener">Fedora &amp; openSUSE</a> <span data-size="rpm"></span></li>
+              <li><a data-asset="arch" href="https://github.com/yoelngl/lyrics-island/releases/latest" rel="noopener">Arch &amp; Manjaro</a> <span data-size="arch"></span></li>
+              <li><a data-asset="appimage" href="https://github.com/yoelngl/lyrics-island/releases/latest" rel="noopener">AppImage, for any other Linux</a> <span data-size="appimage"></span></li>
+            </ul>
+          </details>
+        </article>
+      </div>
+
+      <p class="dl-foot">Older versions and release notes are <a href="https://github.com/yoelngl/lyrics-island/releases" rel="noopener">on GitHub</a>.</p>
+    </div>
+  </section>
+
+  <section class="faq" id="faq" aria-labelledby="faq-h">
+    <h2 id="faq-h" class="sing">Questions people ask</h2>
+    <div class="qa">
+      <details><summary>Is it really free?</summary>
+        <p>Yes, completely. There's no account, no ads and nothing to pay for. It's open source, so anyone can see how it works.</p></details>
+      <details><summary>Will it work with my music app?</summary>
+        <p>Most likely. On Windows and Linux it works with nearly any music app or browser that's playing. On a Mac it works with Spotify and Apple Music.</p></details>
+      <details><summary>Where do the lyrics come from?</summary>
+        <p>From free lyrics libraries online, such as LRCLIB, NetEase Cloud Music and QQ Music, eleven in all. If you have your own lyrics files, it can use those first.</p></details>
+      <details><summary>What if a song has no lyrics?</summary>
+        <p>The bubble shows the song's name and artist instead, so it's never empty.</p></details>
+      <details><summary>Does it collect anything about me?</summary>
+        <p>No. It only sends the name and artist of the song you're playing to the lyrics libraries, and checks once a day whether a new version is out. There's no tracking.</p></details>
+      <details><summary>How do I update it?</summary>
+        <p>You don't have to go looking. When a new version comes out, a small window asks if you want it. Click Update now and it does the rest.</p></details>
+      <details><summary>My Mac says it can't open the app</summary>
+        <p>Right-click the app and choose Open. If your Mac still won't open it, go to System Settings, then Privacy &amp; Security, and click Open Anyway.</p></details>
+    </div>
+  </section>
+</main>
+
+<!-- Animated cursor for the demo (mouse and trackpad only). Shapes follow the app's sync_cursor rules. -->
+<div class="fx-cursor" id="fx-cursor" aria-hidden="true">
+  <svg class="fx fx-grab" viewBox="0 0 40 40"><g class="fx-hand"><rect x="11" y="6" width="5" height="16" rx="2.5"/><rect x="16.5" y="3.5" width="5" height="18" rx="2.5"/><rect x="22" y="5" width="5" height="17" rx="2.5"/><rect x="27.5" y="9" width="4.5" height="14" rx="2.25"/><rect x="4" y="17" width="5" height="12" rx="2.5" transform="rotate(-40 6.5 23)"/><rect x="9" y="17" width="23" height="18" rx="8"/></g></svg>
+  <svg class="fx fx-grabbing" viewBox="0 0 40 40"><g class="fx-hand"><rect x="11" y="13" width="5" height="9" rx="2.5"/><rect x="16.5" y="11.5" width="5" height="10" rx="2.5"/><rect x="22" y="12.5" width="5" height="9.5" rx="2.5"/><rect x="27.5" y="14" width="4.5" height="8" rx="2.25"/><rect x="9" y="17" width="23" height="17" rx="8"/><rect x="7" y="20" width="9" height="5" rx="2.5"/></g></svg>
+  <svg class="fx fx-resize" viewBox="0 0 40 40"><path class="fx-arrows" d="M20 3l8 9h-5v16h5l-8 9-8-9h5V12h-5z"/></svg>
+  <span class="fx fx-click"><i></i></span>
+  <span class="fx fx-dot"></span>
+</div>
+
+<footer class="foot">
+  <div class="foot-row">
+    <a class="brand" href="#top"><img src="assets/logo-192.webp" width="36" height="36" alt="" loading="lazy"><span>Lyrics Island</span></a>
+    <p>Made by <a href="https://github.com/yoelngl" rel="noopener">yoelngl</a>.</p>
+    <p><a href="https://github.com/yoelngl/lyrics-island" rel="noopener">Source code</a> · <a href="https://github.com/yoelngl/lyrics-island/issues" rel="noopener">Report a problem</a></p>
+  </div>
+  <div class="credits">
+    <p>Lyrics thanks to the free lyrics libraries LRCLIB, Lyrics+, BetterLyrics, LiMusic, lrc.red, KuGou, NetEase Cloud Music, QQ Music, LastWave and lrc mux.</p>
+    <p>Songs in the tour: Never Lost and Great Is by Elevation Worship, Washed by Elevation Rhythm. Lyrics from LastWave.</p>
+  </div>
+  <p class="wordmark" aria-hidden="true">lyrics island</p>
+</footer>
+</body>
+</html>
