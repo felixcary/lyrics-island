@@ -152,7 +152,7 @@ h1, h2, h3 { font-family: var(--display); font-weight: 800; margin: 0; letter-sp
   .theme { opacity: 0; transition: opacity .3s; }
   .nav.open .theme { opacity: 1; transition-delay: .5s; }
 }
-html.menu-open, html.menu-open body { overflow: hidden; touch-action: none; overscroll-behavior: none; } /* taps still work */
+html.menu-open { overflow: hidden; touch-action: none; overscroll-behavior: none; } /* taps still work; not on body: that makes body a scroll box and the sticky nav (with the menu) scrolls away */
 @media (max-width: 860px) and (prefers-reduced-motion: reduce) {
   .nav-links, .nav.open .nav-links, .nav nav a, .nav.open nav a, .nav nav a::before, .theme { transition: none; }
   .nav nav a, .nav nav a::before { transform: none; }
