@@ -14,6 +14,107 @@ const ASSETS = {
 };
 const OS = { windows: { asset: "win", label: "Windows" }, mac: { asset: "mac", label: "Mac" }, linux: { asset: "deb", label: "Linux" } };
 
+// Language: the page is written in English; Indonesian replaces it from the tables below. Chosen with the EN/ID
+// switch (remembered), else the browser's language. Switching reloads, so every part of the page (headings split
+// into sung words, the demo, the download states) starts out in one language.
+const LANG = (() => {
+  try { const l = localStorage.getItem("lang"); if (l === "en" || l === "id") return l; } catch {}
+  return /^id\b/i.test(navigator.language) ? "id" : "en";
+})();
+const tr = (en, id) => (LANG === "id" ? id : en);
+const HEART = '<svg viewBox="0 0 24 24" role="img" aria-label="cinta"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35Z"/></svg>';
+const GH = "https://github.com/yoelngl";
+const ID_TEXT = [
+  [".skip", "Langsung ke konten"],
+  [".menu-btn", "Menu"],
+  [".nav nav a[href='#tour']", "Tur"],
+  [".nav nav a[href='#players']", "Pemutar"],
+  [".nav nav a[href='#download']", "Unduh"],
+  [".nav nav a[href='#faq']", "Pertanyaan"],
+  [".hero h1", '<span class="line">Teman lirik</span> <span class="line">untuk <span class="hl">lagumu</span></span>'],
+  ["#pill-help", "Demo Lyrics Island. Klik untuk melihat lebih banyak, atau seret ke mana saja."],
+  [".lede", "Lihat lirik lagu apa pun yang sedang kamu putar, menyala saat dinyanyikan, dalam gelembung kaca kecil yang melayang di layarmu."],
+  ["#hero-dl, #end-dl", "Unduh gratis"],
+  [".cta .btn[href='#tour']", "Tonton turnya"],
+  [".fine", "Gratis · Windows, Mac, dan Linux · Tanpa daftar"],
+  [".stage-hint", "Gelembung di atas bekerja seperti aplikasinya: arahkan kursor untuk tombol, klik untuk membuka, seret ke mana saja di halaman ini, atau tarik tepi bawahnya untuk baris kedua."],
+  ["#tour-h", "Lihat dalam 40 detik"],
+  ["#film-play", '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Putar tur'],
+  ["#players-h", "Cocok dengan pemutarmu"],
+  [".players-note", "dan sebagian besar aplikasi musik dan browser lain di Windows dan Linux. Di Mac, bisa dipakai dengan Spotify dan Apple Music."],
+  ["#download-h", "Unduh Lyrics Island"],
+  [".dl-sub", "Gratis. Pilih komputermu."],
+  ["#dl-state", "Mengambil versi terbaru…"],
+  [".dl[data-os='windows'] .btn", "Unduh untuk Windows"],
+  [".dl[data-os='windows'] .how", "Buka filenya dan ikuti langkahnya. Selesai."],
+  [".dl[data-os='mac'] .btn", "Unduh untuk Mac"],
+  [".dl[data-os='mac'] .how", "Buka, lalu seret Lyrics Island ke Applications. Saat pertama kali, klik kanan aplikasinya dan pilih Open."],
+  [".dl[data-os='mac'] .size:not([data-size])", "Untuk Mac dengan Apple silicon (M1 dan yang lebih baru) di macOS 11 Big Sur atau yang lebih baru."],
+  [".dl[data-os='linux'] .btn", "Unduh untuk Linux"],
+  [".dl[data-os='linux'] .how", "Klik dua kali filenya untuk menginstal."],
+  [".dl .more summary", "Versi Linux lainnya"],
+  ["a[data-asset='appimage']", "AppImage, untuk Linux lainnya"],
+  [".dl-foot", `Versi lama dan catatan rilis ada <a href="https://github.com/${REPO}/releases" rel="noopener">di GitHub</a>.`],
+  ["#faq-h", "Pertanyaan yang sering diajukan"],
+  [".qa details:nth-of-type(1) summary", "Benar-benar gratis?"],
+  [".qa details:nth-of-type(1) p", "Ya, sepenuhnya. Tanpa akun, tanpa iklan, dan tidak ada yang perlu dibayar. Aplikasinya open source, jadi siapa pun bisa melihat cara kerjanya."],
+  [".qa details:nth-of-type(2) summary", "Apakah bisa dengan aplikasi musikku?"],
+  [".qa details:nth-of-type(2) p", "Kemungkinan besar bisa. Di Windows dan Linux, aplikasi ini bekerja dengan hampir semua aplikasi musik atau browser yang sedang memutar lagu. Di Mac, bisa dengan Spotify dan Apple Music."],
+  [".qa details:nth-of-type(3) summary", "Liriknya dari mana?"],
+  [".qa details:nth-of-type(3) p", "Dari perpustakaan lirik gratis di internet, seperti LRCLIB, NetEase Cloud Music, dan QQ Music, totalnya sebelas. Kalau kamu punya file lirik sendiri, aplikasi ini bisa memakainya lebih dulu."],
+  [".qa details:nth-of-type(4) summary", "Bagaimana kalau lagunya tidak punya lirik?"],
+  [".qa details:nth-of-type(4) p", "Gelembungnya menampilkan judul lagu dan nama penyanyinya, jadi tidak pernah kosong."],
+  [".qa details:nth-of-type(5) summary", "Apakah aplikasi ini mengumpulkan data tentangku?"],
+  [".qa details:nth-of-type(5) p", "Tidak. Aplikasi ini hanya mengirim judul dan nama penyanyi lagu yang kamu putar ke perpustakaan lirik, dan mengecek sekali sehari apakah ada versi baru. Tidak ada pelacakan."],
+  [".qa details:nth-of-type(6) summary", "Bagaimana cara memperbaruinya?"],
+  [".qa details:nth-of-type(6) p", "Kamu tidak perlu mencarinya. Saat versi baru keluar, jendela kecil muncul dan menanyakan apakah kamu mau memperbarui. Klik Update now, sisanya beres."],
+  [".qa details:nth-of-type(7) summary", "Mac-ku bilang aplikasinya tidak bisa dibuka"],
+  [".qa details:nth-of-type(7) p", "Klik kanan aplikasinya dan pilih Open. Kalau Mac-mu masih tidak mau membukanya, buka System Settings, lalu Privacy &amp; Security, dan klik Open Anyway."],
+  ["#end-cta-h", "Ada lagu yang sedang diputar?"],
+  [".end-cta > p:not(.fine)", "Tampilkan liriknya di layarmu dalam semenit."],
+  [".foot-row p:not(.made)", `<a href="https://github.com/${REPO}" rel="noopener">Kode sumber</a> · <a href="https://github.com/${REPO}/issues" rel="noopener">Laporkan masalah</a>`],
+  [".made", `Dibuat dengan ${HEART} oleh <a href="${GH}" rel="noopener">yoelngl</a>`],
+  [".credits p:nth-child(1)", "Lirik berkat perpustakaan lirik gratis LRCLIB, Lyrics+, BetterLyrics, LiMusic, lrc.red, KuGou, NetEase Cloud Music, QQ Music, LastWave, dan lrc mux."],
+  [".credits p:nth-child(2)", "Lagu di tur: Never Lost dan Great Is oleh Elevation Worship, Washed oleh Elevation Rhythm. Lirik dari LastWave."],
+];
+const ID_ATTR = [
+  [".nav nav", "aria-label", "Bagian"],
+  [".theme:not(.lang)", "aria-label", "Tema warna"],
+  ["[data-theme-choice='system']", "aria-label", "Otomatis: ikuti perangkat"],
+  ["[data-theme-choice='system']", "title", "Otomatis: ikuti perangkat"],
+  ["[data-theme-choice='light']", "aria-label", "Terang"],
+  ["[data-theme-choice='light']", "title", "Terang"],
+  ["[data-theme-choice='dark']", "aria-label", "Gelap"],
+  ["[data-theme-choice='dark']", "title", "Gelap"],
+  [".lang", "aria-label", "Bahasa"],
+  [".hero h1", "aria-label", "Teman lirik untuk lagumu"],
+  ["#grip", "aria-label", "Baris lirik"],
+  ["#grip", "aria-valuetext", "2 baris, baris sekarang dan berikutnya"],
+  [".bubbles", "aria-label", "Kontrol pemutaran demo"],
+  ["[data-act='prev-song']", "aria-label", "Lagu sebelumnya"],
+  ["[data-act='next-song']", "aria-label", "Lagu berikutnya"],
+  ["[data-act='play']", "aria-label", "Jeda demo"],
+  ["#card", "aria-label", "Kartu demo terbuka. Tekan Escape untuk menutup."],
+  ["#track", "aria-label", "Posisi lagu"],
+  ["#film", "aria-label", "Tur singkat Lyrics Island"],
+];
+
+function initLang() {
+  document.documentElement.lang = LANG;
+  document.querySelectorAll("[data-lang]").forEach((b) => {
+    b.setAttribute("aria-checked", String(b.dataset.lang === LANG));
+    b.addEventListener("click", () => {
+      if (b.dataset.lang === LANG) return;
+      try { localStorage.setItem("lang", b.dataset.lang); } catch {}
+      location.reload();
+    });
+  });
+  if (LANG !== "id") return;
+  document.title = "Lyrics Island: lirik lagu langsung di desktopmu, gratis";
+  for (const [sel, html] of ID_TEXT) document.querySelectorAll(sel).forEach((el) => { el.innerHTML = html; });
+  for (const [sel, attr, v] of ID_ATTR) document.querySelectorAll(sel).forEach((el) => el.setAttribute(attr, v));
+}
+
 const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const mb = (n) => `${(n / 1048576).toFixed(1)} MB`;
 
@@ -47,7 +148,7 @@ function initMenu() {
   const nav = document.getElementById("nav");
   const btn = nav.querySelector(".menu-btn");
   const set = (open) => {
-    nav.classList.toggle("open", open); btn.setAttribute("aria-expanded", String(open)); btn.textContent = open ? "Close" : "Menu";
+    nav.classList.toggle("open", open); btn.setAttribute("aria-expanded", String(open)); btn.textContent = open ? tr("Close", "Tutup") : "Menu";
     // The page behind the open menu doesn't scroll (CSS for touch, Lenis for wheel; see initSmoothScroll).
     document.documentElement.classList.toggle("menu-open", open);
     document.dispatchEvent(new CustomEvent("menutoggle", { detail: open }));
@@ -309,7 +410,7 @@ function initDemo() {
 
   const paint = () => {
     const s = cur(), ls = lines();
-    $("c-src").textContent = !s.lines ? "Finding lyrics" : ls.length ? "Lyrics · LastWave" : "No lyrics found";
+    $("c-src").textContent = !s.lines ? tr("Finding lyrics", "Mencari lirik") : ls.length ? tr("Lyrics · LastWave", "Lirik · LastWave") : tr("No lyrics found", "Lirik tidak ditemukan");
     demo.toggleAttribute("data-titled", titled || !ls.length);
     if (titled || !ls.length) {
       // As the app between lines or with no lyrics: the title, the artist under it.
@@ -414,7 +515,7 @@ function initDemo() {
   });
   const setPlaying = (on) => {
     playing = on; demo.classList.toggle("playing", on); clearTimeout(timer);
-    demo.querySelectorAll('[data-act="play"]').forEach((b) => b.setAttribute("aria-label", on ? "Pause demo" : "Play demo"));
+    demo.querySelectorAll('[data-act="play"]').forEach((b) => b.setAttribute("aria-label", on ? tr("Pause demo", "Jeda demo") : tr("Play demo", "Putar demo")));
     paint();
     if (on) timer = setTimeout(step, titled ? 2000 : WORD_MS);
   };
@@ -546,7 +647,7 @@ function initDemo() {
     if (n === rows) return;
     rows = n; demo.dataset.rows = String(rows);
     grip.setAttribute("aria-valuenow", String(rows));
-    grip.setAttribute("aria-valuetext", rows === 2 ? "2 rows, current and next line" : "1 row, current line");
+    grip.setAttribute("aria-valuetext", rows === 2 ? tr("2 rows, current and next line", "2 baris, baris sekarang dan berikutnya") : tr("1 row, current line", "1 baris, baris sekarang"));
     fit();
   };
   let rs = null;
@@ -682,11 +783,11 @@ function initDownloads() {
   const heroBtn = document.getElementById("hero-dl");
   if (os) {
     document.querySelector(`.dl[data-os="${os}"]`)?.classList.add("mine");
-    heroBtn.textContent = document.getElementById("end-dl").textContent = `Download free for ${OS[os].label}`;
+    heroBtn.textContent = document.getElementById("end-dl").textContent = tr(`Download free for ${OS[os].label}`, `Unduh gratis untuk ${OS[os].label}`);
   }
 
   const load = () => {
-    state.textContent = "Getting the latest version…";
+    state.textContent = tr("Getting the latest version…", "Mengambil versi terbaru…");
     latestRelease().then((rel) => {
       const v = rel.tag.replace(/^v/, "");
       let found = 0;
@@ -698,14 +799,16 @@ function initDownloads() {
         document.querySelectorAll(`[data-size="${id}"]`).forEach((s) => { s.textContent = mb(asset.size); });
         if (os && OS[os].asset === id) heroBtn.href = asset.url;
       }
-      if (found) state.textContent = `Version ${v}, the newest one.`;
-      else state.innerHTML = `Version ${v} is still being packaged. <a href="https://github.com/${REPO}/releases" rel="noopener">Earlier versions are on GitHub</a>.`;
+      if (found) state.textContent = tr(`Version ${v}, the newest one.`, `Versi ${v}, yang terbaru.`);
+      else state.innerHTML = tr(`Version ${v} is still being packaged. <a href="https://github.com/${REPO}/releases" rel="noopener">Earlier versions are on GitHub</a>.`,
+        `Versi ${v} masih dikemas. <a href="https://github.com/${REPO}/releases" rel="noopener">Versi sebelumnya ada di GitHub</a>.`);
     }).catch(() => {
       // Offline or rate-limited: every button still points at the release page.
       document.querySelectorAll("[data-asset]").forEach((a) => { a.href = RELEASES; });
-      state.innerHTML = `Couldn't check for the newest version just now. The buttons still work and take you to the download page. `;
+      state.innerHTML = tr("Couldn't check for the newest version just now. The buttons still work and take you to the download page. ",
+        "Belum bisa mengecek versi terbaru. Tombolnya tetap berfungsi dan membawamu ke halaman unduhan. ");
       const retry = document.createElement("button");
-      retry.type = "button"; retry.className = "btn"; retry.textContent = "Check again";
+      retry.type = "button"; retry.className = "btn"; retry.textContent = tr("Check again", "Cek lagi");
       retry.addEventListener("click", load);
       state.append(retry);
     });
@@ -713,6 +816,7 @@ function initDownloads() {
   load();
 }
 
+initLang();
 initTheme();
 initMenu();
 initSing();

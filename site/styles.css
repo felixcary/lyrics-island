@@ -120,6 +120,8 @@ h1, h2, h3 { font-family: var(--display); font-weight: 800; margin: 0; letter-sp
 .theme button { display: grid; place-items: center; width: 44px; height: 38px; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
 .theme svg { width: 18px; height: 18px; fill: currentColor; }
 .theme button[aria-checked="true"] { background: var(--glass-text-bg); color: var(--ink); box-shadow: var(--glass-edge); }
+.lang button { width: 40px; font: 700 13px var(--body); letter-spacing: .02em; }
+:root:lang(id) .dl.mine::after { content: "Komputermu"; }
 .menu-btn { display: none; margin-left: auto; min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--line); color: var(--ink); font: 650 16px var(--body); cursor: pointer; }
 /* Phone menu: a panel sweeps in from the right, big words swing in one after another. The nav's backdrop
    filter makes it the panel's containing block, so the panel is placed against the nav (12px from the top,
