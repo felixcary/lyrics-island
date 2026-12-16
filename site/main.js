@@ -353,11 +353,17 @@ function initDemo() {
     pill.style.width = `${fromW}px`; pill.style.height = `${fromH}px`;
     const left = Math.max(EDGE, Math.min(leftFor(w), sceneW() - EDGE - w));
     const y = (up ? ay - h : ay) - pillOffset();
-    if (still || instant) { pill.style.width = `${w}px`; pill.style.height = `${h}px`; demo.style.left = `${left}px`; demo.style.top = `${y}px`; return; }
+    // While it is being dragged the pointer owns its position: a line change only resizes it (re-anchored on release).
+    const held = drag?.on;
+    if (still || instant) {
+      pill.style.width = `${w}px`; pill.style.height = `${h}px`;
+      if (!held) { demo.style.left = `${left}px`; demo.style.top = `${y}px`; }
+      return;
+    }
     for (const r of textRows) r.style.width = `${textW}px`;
     G.to(pill, { width: w, height: h, duration: .24, ease: "power4.out", overwrite: "auto",
       onComplete: () => { for (const r of textRows) r.style.width = ""; } });
-    G.to(demo, { left, top: y, duration: .24, ease: "power4.out", overwrite: "auto" });
+    if (!held) G.to(demo, { left, top: y, duration: .24, ease: "power4.out", overwrite: "auto" });
   };
 
   // Line swap: old text slides up 5 px and fades out over 100 ms, the new one rises from 5 px below over 180 ms.
@@ -491,6 +497,7 @@ function initDemo() {
     if (!drag) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.on && Math.hypot(dx, dy) < DRAG_PX) return;
+    if (!drag.on) G?.killTweensOf(demo, "left,top"); // an anchoring ease still running would fight the pointer
     drag.on = true; dragged = true; root.classList.add("li-grabbing");
     const w = pill.offsetWidth, h = demo.offsetHeight;
     demo.style.left = `${Math.max(EDGE, Math.min(drag.left + dx, sceneW() - EDGE - w))}px`;
