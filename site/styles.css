@@ -215,10 +215,15 @@ h1, h2, h3 { font-family: var(--display); font-weight: 800; margin: 0; letter-sp
 }
 .demo[data-up] { flex-direction: column-reverse; }
 .pillwrap { position: relative; }
-/* Resize band: the growing edge, without the rounded ends (RESIZE_BAND 6). */
-.grip { position: absolute; left: calc(17 * var(--u)); right: calc(17 * var(--u)); bottom: -3px; height: max(calc(6 * var(--u)), 10px); border-radius: 99px; }
-.demo[data-up] .grip { bottom: auto; top: -3px; }
-.grip:hover, .grip:focus-visible { background: light-dark(rgba(11, 26, 51, .18), rgba(255, 255, 255, .25)); }
+/* Resize band: the growing edge, without the rounded ends. As in the app (RESIZE_BAND 6) only 6px of it reaches into
+   the pill; the touch area continues 18px past the edge so it is 24px tall (WCAG target size) without stealing the
+   pill's clicks. The hover controls sit above it where they overlap. */
+.grip { position: absolute; z-index: 7; left: calc(17 * var(--u)); right: calc(17 * var(--u)); bottom: -18px; height: 24px; } /* above the pill (z 6) */
+.demo.open .grip { display: none; } /* never over the open card */
+.demo[data-up] .grip { bottom: auto; top: -18px; }
+.grip::after { content: ""; position: absolute; inset: 0 0 auto; height: 6px; border-radius: 99px; }
+.demo[data-up] .grip::after { inset: auto 0 0; }
+.grip:hover::after, .grip:focus-visible::after { background: light-dark(rgba(11, 26, 51, .18), rgba(255, 255, 255, .25)); }
 @media (max-width: 900px) { .demo { --k: 1.1; } }
 @media (max-width: 480px) { .demo { --k: .78; } }
 
@@ -262,13 +267,15 @@ h1, h2, h3 { font-family: var(--display); font-weight: 800; margin: 0; letter-sp
 .bars i { width: calc(3 * var(--u)); height: 100%; border-radius: 2px; background: currentColor; transform: scaleY(.4); } /* heights driven by GSAP, like the app's bars */
 
 /* Hover bubbles: BUBBLE_R 16, BUBBLE_GAP 8, BUBBLE_OFFSET 6, in the pill's glass; in over 140 ms, out over 110 ms. */
-.bubbles { display: flex; justify-content: center; gap: calc(8 * var(--u)); margin: calc(6 * var(--u)) 0; opacity: 0; pointer-events: none; transition: opacity .11s ease; }
+/* The row never takes clicks itself, only its buttons, which sit above the resize grip's touch area where they overlap. */
+.bubbles { position: relative; z-index: 8; display: flex; justify-content: center; gap: calc(8 * var(--u)); margin: calc(6 * var(--u)) 0; opacity: 0; pointer-events: none; transition: opacity .11s ease; }
 .demo[data-align="left"] .bubbles { justify-content: flex-start; }
 .demo[data-align="right"] .bubbles { justify-content: flex-end; }
 /* Shown only while the pointer is over the demo (as in the app) or a keyboard user is inside it. Touch screens
    have no hover: a tap opens the card, which carries the same three buttons. */
-@media (hover: hover) { .demo:hover .bubbles { opacity: 1; pointer-events: auto; transition-duration: .14s; } }
-.demo:has(:focus-visible) .bubbles { opacity: 1; pointer-events: auto; transition-duration: .14s; }
+@media (hover: hover) { .demo:hover .bubbles { opacity: 1; transition-duration: .14s; } .demo:hover .bubble { pointer-events: auto; } }
+.demo:has(:focus-visible) .bubbles { opacity: 1; transition-duration: .14s; }
+.demo:has(:focus-visible) .bubble { pointer-events: auto; }
 .demo.open .bubbles { visibility: hidden; }
 .pill { position: relative; z-index: 6; } /* above the card while they crossfade */
 /* Shadow under the morphing card: a separate layer scaled with transforms, since clip-path would cut a box-shadow. */
